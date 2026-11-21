@@ -16,6 +16,8 @@ import { PokemonType } from "#enums/pokemon-type"; // Local fork (2026-11-11): M
 import type { PlayerPokemon, Pokemon } from "#field/pokemon";
 import { ConsumablePokemonModifier, LevelIncrementBoosterModifier } from "#modifiers/modifier";
 import type { ModifierType } from "#modifiers/modifier-type"; // Local fork (2026-11-11): Master TM
+// Local fork (2026-11-21): typed Judgments; review fix: Master TM moves for Arceus only
+import { canLearnJudgmentTypeMoves, isJudgmentTypeMove } from "#moves/judgment-type-moves";
 import { isZMaxOnlyMove } from "#moves/zmax-data"; // Local fork (2026-11-16): Z-Moves and Max Moves
 import { applyChallenges } from "#utils/challenge-utils"; // Local fork (2026-11-11): Master TM (challenge move bans)
 import { BooleanHolder, NumberHolder } from "#utils/common";
@@ -129,6 +131,9 @@ export class CandyPileModifier extends ConsumablePokemonModifier {
  * nothing else), every move marked `.unimplemented()` and the moves the Pokémon already knows.
  * Local fork (2026-11-16): Z-Moves and Max Moves. The Z / Max / G-Max registry entries are implemented now (they back
  * converted move slots), so `isMasterTmMove` leaves them out by `isZMaxOnlyMove` instead.
+ * Local fork (2026-11-21), review fix: the 17 typed Judgments (심판의뭉치(<type>)) are not here: only Arceus learns
+ * them (the user: "아르세우스만 배울 수 있게"), so `isMasterTmMove` offers them to a Pokémon that is Arceus or fused
+ * with Arceus and to no one else.
  */
 export const MASTER_TM_EXCLUDED_MOVES: ReadonlySet<MoveId> = new Set([MoveId.NONE, MoveId.STRUGGLE]);
 
@@ -167,11 +172,19 @@ export const MASTER_TM_TYPES: readonly PokemonType[] = [
  * After review: also not a move the run's challenges forbid the player to use (`ChallengeType.POKEMON_MOVE`, the check
  * `PokemonMove.isUsable` makes; Hardcore bans Revival Blessing), so the item is never spent on a move that could never be
  * used. Nothing else is filtered: "어느 기술이던지" passes over TM compatibility and egg-move rules on purpose.
+ * Local fork (2026-11-21), review fix: except for the typed Judgments (심판의뭉치(<type>)), Arceus's alone: they are
+ * Master TM moves only for a `pokemon` that is Arceus or fused with Arceus (`canLearnJudgmentTypeMoves`), never
+ * without one.
+ * @param moveId - The move to check
+ * @param pokemon - The Pokémon to teach it to, if known
  */
-export function isMasterTmMove(moveId: MoveId): boolean {
+export function isMasterTmMove(moveId: MoveId, pokemon?: Pokemon): boolean {
   const move = allMoves[moveId];
   // Local fork (2026-11-16): Z-Moves and Max Moves. Never a Z / Max / G-Max id (only converted slots use them)
   if (!move || move.isUnimplemented || MASTER_TM_EXCLUDED_MOVES.has(moveId) || isZMaxOnlyMove(moveId)) {
+    return false;
+  }
+  if (isJudgmentTypeMove(moveId) && (pokemon == null || !canLearnJudgmentTypeMoves(pokemon))) {
     return false;
   }
   const usable = new BooleanHolder(true);
@@ -193,13 +206,15 @@ function getKnownMoveIds(pokemon: Pokemon): Set<MoveId> {
 /** Local fork (2026-11-11): every move the Master TM can teach `pokemon` now, in move id order */
 export function getMasterTmMoves(pokemon: Pokemon): MoveId[] {
   const known = getKnownMoveIds(pokemon);
-  return allMoves.filter(m => isMasterTmMove(m.id) && !known.has(m.id)).map(m => m.id);
+  // Local fork (2026-11-21), review fix: `pokemon` passed, for the typed Judgments (Arceus only)
+  return allMoves.filter(m => isMasterTmMove(m.id, pokemon) && !known.has(m.id)).map(m => m.id);
 }
 
 /** Local fork (2026-11-11): whether the Master TM can teach `pokemon` anything (its reward screen filter) */
 export function hasMasterTmMove(pokemon: Pokemon): boolean {
   const known = getKnownMoveIds(pokemon);
-  return allMoves.some(m => isMasterTmMove(m.id) && !known.has(m.id));
+  // Local fork (2026-11-21), review fix: `pokemon` passed, for the typed Judgments (Arceus only)
+  return allMoves.some(m => isMasterTmMove(m.id, pokemon) && !known.has(m.id));
 }
 
 /**
@@ -241,7 +256,8 @@ export class MasterTmModifier extends ConsumablePokemonModifier {
   }
 
   override shouldApply(playerPokemon?: PlayerPokemon, ...args: unknown[]): boolean {
-    return super.shouldApply(playerPokemon, ...args) && isMasterTmMove(this.moveId);
+    // Local fork (2026-11-21), review fix: for this Pokémon (a typed Judgment only for Arceus)
+    return super.shouldApply(playerPokemon, ...args) && isMasterTmMove(this.moveId, playerPokemon);
   }
 
   override apply(playerPokemon: PlayerPokemon): boolean {

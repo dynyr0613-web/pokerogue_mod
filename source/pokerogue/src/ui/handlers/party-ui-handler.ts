@@ -3,6 +3,7 @@ import { settings } from "#app/global-settings-manager";
 import { speciesDataRegistry } from "#app/global-species-data-registry";
 import { getPokemonNameWithAffix } from "#app/messages";
 import type { EvolutionItem } from "#balance/pokemon-evolutions";
+import { isArceusPlate, toggleArceusPlate } from "#data/arceus-plates"; // Local fork (2026-11-21): Arceus's plates
 import { allMoves } from "#data/data-lists";
 import { SpeciesFormChangeItemTrigger } from "#data/form-change-triggers";
 import { Gender, getGenderColor, getGenderSymbol } from "#data/gender";
@@ -400,6 +401,34 @@ export class PartyUiHandler extends MessageUiHandler {
     this.showText(
       i18next.t(dynamaxed ? "battlePokemonForm:dynamaxChange" : "battlePokemonForm:dynamaxEnd", {
         pokemonName: getPokemonNameWithAffix(pokemon, false),
+      }),
+      undefined,
+      () => this.showPartyText(),
+      null,
+      true,
+    );
+    return true;
+  }
+
+  /**
+   * Local fork (2026-11-21): switches one of Arceus's plates on the reward screen (arceus-plates.ts; the user: "플레이트는
+   * "타입 추가"아이템으로 해두죠"): on, it becomes the active plate and the others go off; off, no plate counts. No form
+   * changes; the Pokémon's info and party slot follow, and a message says which plate's power came or went
+   * @param pokemon - The plate's holder
+   * @param plate - The plate switched
+   */
+  private processPlateToggle(pokemon: PlayerPokemon, plate: PokemonFormChangeItemModifier): boolean {
+    const ui = this.getUi();
+    this.clearOptions();
+    ui.playSelect();
+    const active = toggleArceusPlate(pokemon, plate);
+    pokemon.updateInfo();
+    this.clearPartySlots();
+    this.populatePartySlots();
+    this.showText(
+      i18next.t(active ? "partyUiHandler:plateActivated" : "partyUiHandler:plateDeactivated", {
+        pokemonName: getPokemonNameWithAffix(pokemon, false),
+        plateName: plate.type.name,
       }),
       undefined,
       () => this.showPartyText(),
@@ -1070,6 +1099,11 @@ export class PartyUiHandler extends MessageUiHandler {
     ) {
       const formChangeItemModifiers = this.getFormChangeItemsModifiers(pokemon);
       const modifier = formChangeItemModifiers[option - PartyOption.FORM_CHANGE_ITEM];
+      // Local fork (2026-11-21): a plate changes no form (arceus-plates.ts): switched on it becomes the active one (the
+      // others go off), switched off none is; with a message
+      if (isArceusPlate(modifier.formChangeItem)) {
+        return this.processPlateToggle(pokemon, modifier);
+      }
       const wasDynamaxed = pokemon.hasDynamaxState(); // Local fork (2026-11-18)
       modifier.active = !modifier.active;
       const formChanged = globalScene.triggerPokemonFormChange(pokemon, SpeciesFormChangeItemTrigger, false, true);
@@ -2216,13 +2250,18 @@ export class PartyUiHandler extends MessageUiHandler {
     // without the stone (pokemon-forms-dynamax.ts; the user: "메가몬도 다이맥스 가능하게"). The rules below are the
     // other items', as before
     const maxMushrooms = heldFormChangeItems.filter(m => m.formChangeItem === FormChangeItem.MAX_MUSHROOMS);
-    let formChangeItemModifiers = heldFormChangeItems.filter(m => m.formChangeItem !== FormChangeItem.MAX_MUSHROOMS);
+    // Local fork (2026-11-21): plates change no form (arceus-plates.ts): every one listed, before the mushrooms,
+    // whatever else is active, so the active plate can be switched straight to another
+    const plates = heldFormChangeItems.filter(m => isArceusPlate(m.formChangeItem));
+    let formChangeItemModifiers = heldFormChangeItems.filter(
+      m => m.formChangeItem !== FormChangeItem.MAX_MUSHROOMS && !isArceusPlate(m.formChangeItem),
+    );
     const ultraNecrozmaModifiers = formChangeItemModifiers.filter(
       m => m.active && m.formChangeItem === FormChangeItem.ULTRANECROZIUM_Z,
     );
     if (ultraNecrozmaModifiers.length > 0) {
       // ULTRANECROZIUM_Z is active and deactivating it should be the only option
-      return [...ultraNecrozmaModifiers, ...maxMushrooms];
+      return [...ultraNecrozmaModifiers, ...plates, ...maxMushrooms];
     }
     if (formChangeItemModifiers.find(m => m.active)) {
       // a form is currently active. the user has to disable the form or activate ULTRANECROZIUM_Z
@@ -2235,7 +2274,7 @@ export class PartyUiHandler extends MessageUiHandler {
         m => m.formChangeItem !== FormChangeItem.ULTRANECROZIUM_Z,
       );
     }
-    return [...formChangeItemModifiers, ...maxMushrooms];
+    return [...formChangeItemModifiers, ...plates, ...maxMushrooms];
   }
 
   getOptionsCursorWithScroll(): number {

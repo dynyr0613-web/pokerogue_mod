@@ -173,9 +173,19 @@ describe("Custom - Move styles (S1, 1.2.0)", () => {
       ]) {
         expect.soft(offered(moveId), MoveId[moveId]).toBe(false);
       }
-      // A slot made a Max move (다이사탕) or a Z-Move is not offered
+      // Local fork (2026-11-21): a slot made a Max move (다이사탕) or a Z-Move is offered as the attack it became (the
+      // user: "기술 스타일 적용"; custom-zmax-style-lens-1121.test.ts); Max Guard is a status move
       expect(
-        isMoveStyleOffered(player, new PokemonMove(MoveId.TACKLE, 0, 0, undefined, { kind: "max", moveId: 0 })),
+        isMoveStyleOffered(
+          player,
+          new PokemonMove(MoveId.TACKLE, 0, 0, undefined, { kind: "max", moveId: MoveId.MAX_STRIKE }),
+        ),
+      ).toBe(true);
+      expect(
+        isMoveStyleOffered(
+          player,
+          new PokemonMove(MoveId.SWORDS_DANCE, 0, 0, undefined, { kind: "max", moveId: MoveId.MAX_GUARD }),
+        ),
       ).toBe(false);
       // Enemies never use a style
       expect(isMoveStyleOffered(enemy, new PokemonMove(MoveId.TACKLE))).toBe(false);

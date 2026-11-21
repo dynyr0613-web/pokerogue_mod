@@ -11,6 +11,7 @@
 import type { HealBlockTag } from "#data/battler-tags";
 import { MoveId } from "#enums/move-id";
 import { SpeciesId } from "#enums/species-id";
+import { JUDGMENT_TYPE_MOVE_IDS } from "#moves/judgment-type-moves"; // Local fork (2026-11-21): typed Judgments
 
 /**
  * Array containing all move-calling moves, used for DRY when writing move banlists.
@@ -64,6 +65,9 @@ export const invalidMetronomeMoves: ReadonlySet<MoveId> = new Set([
   MoveId.STRUGGLE,
   MoveId.TRANSFORM,
   MoveId.WIDE_GUARD,
+  // Local fork (2026-11-21): the 17 typed Judgments (심판의뭉치(<type>)), Arceus's TMs only: Metronome keeps calling
+  // Judgment once, not 18 times as often
+  ...JUDGMENT_TYPE_MOVE_IDS,
 ]);
 
 /** Set of moves that cannot be called by {@linkcode MoveId.ASSIST | Assist} */
@@ -270,6 +274,8 @@ export const invalidSketchMoves: ReadonlySet<MoveId> = new Set([
   MoveId.NONE, // TODO: Remove from banlist and do explicit check
   MoveId.STRUGGLE,
   MoveId.SKETCH,
+  // Local fork (2026-11-21): the typed Judgments, learned by Arceus only (the user: "아르세우스만 배울 수 있게")
+  ...JUDGMENT_TYPE_MOVE_IDS,
 ]);
 
 /**

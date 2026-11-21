@@ -7,6 +7,7 @@ import { activeOverrides } from "#app/overrides";
 import { endlessHeldItemCap, playerHeldItemCap } from "#balance/endless-balance";
 import { FusionSpeciesFormEvolution } from "#balance/pokemon-evolutions";
 import { FRIENDSHIP_GAIN_FROM_RARE_CANDY } from "#balance/starters";
+import { activateArceusPlate, isArceusPlate } from "#data/arceus-plates"; // Local fork (2026-11-21): Arceus's plates
 import { getBerryEffectFunc, getBerryPredicate } from "#data/berry";
 import { allMoves, modifierTypes } from "#data/data-lists";
 import { getLevelTotalExp } from "#data/exp";
@@ -52,7 +53,7 @@ import type {
   TerastallizeModifierType,
   TmModifierType,
 } from "#modifiers/modifier-type";
-import { isZMaxOnlyMove } from "#moves/zmax-data"; // Local fork (2026-11-16): Multi-Lens never boosts Max / Z moves
+import { isZMaxOnlyMove } from "#moves/zmax-data"; // Local fork (2026-11-16 / 11-21): Multi Lens on Max / Z moves
 import type { ModifierInstanceMap, ModifierString } from "#types/modifier-types";
 import { getItemIconCentringOffset, getItemIconScale } from "#ui/item-icon-scale";
 import { addTextObject } from "#ui/text";
@@ -2836,11 +2837,6 @@ export class PokemonMultiHitModifier extends PokemonHeldItemModifier {
     count: NumberHolder | null = null,
     damageMultiplier: NumberHolder | null = null,
   ): boolean {
-    // Local fork (2026-11-16): Z / Max moves. A Max / G-Max / Z move (a converted slot's derived move carries one of
-    // these ids) is never boosted, as in the main games
-    if (isZMaxOnlyMove(moveId)) {
-      return false;
-    }
     const move = allMoves[moveId];
     /**
      * The move must meet Parental Bond's restrictions for this item
@@ -2851,15 +2847,17 @@ export class PokemonMultiHitModifier extends PokemonHeldItemModifier {
      * - Multi-target moves are not boosted *unless* they can only hit a single Pokemon
      * - Fling, Uproar, Rollout, Ice Ball, and Endeavor are not boosted
      */
-    if (!move.canBeMultiStrikeEnhanced(pokemon)) {
+    // Local fork (2026-11-21): a Max / G-Max / Z attack (a converted slot's derived move carries one of these ids) is
+    // struck too, with fewer strikes ({@linkcode getZMaxMultiLensStrikes}); Parental Bond still never doubles it
+    if (!move.canBeMultiStrikeEnhanced(pokemon, false, null, true)) {
       return false;
     }
 
     if (count != null) {
-      return this.applyHitCountBoost(pokemon, count);
+      return this.applyHitCountBoost(pokemon, moveId, count);
     }
     if (damageMultiplier != null) {
-      return this.applyDamageModifier(pokemon, damageMultiplier);
+      return this.applyDamageModifier(pokemon, moveId, damageMultiplier);
     }
 
     return false;
@@ -2882,9 +2880,18 @@ export class PokemonMultiHitModifier extends PokemonHeldItemModifier {
    * Adds strikes to a move equal to the number of stacked Multi-Lenses (Local fork (2026-11-13): those that count,
    * {@linkcode PokemonMultiHitModifier.getEffectiveStackCount | getEffectiveStackCount})
    */
-  private applyHitCountBoost(pokemon: Pokemon, count: NumberHolder): boolean {
-    count.value += this.getEffectiveStackCount(pokemon);
+  private applyHitCountBoost(pokemon: Pokemon, moveId: MoveId, count: NumberHolder): boolean {
+    count.value += this.getStrikeCount(pokemon, moveId);
     return true;
+  }
+
+  /**
+   * Local fork (2026-11-21): the strikes the lenses add to `moveId`: one per lens that counts, or for a Z / Max / G-Max
+   * attack {@linkcode getZMaxMultiLensStrikes} of them
+   */
+  getStrikeCount(pokemon: Pokemon, moveId: MoveId): number {
+    const lenses = this.getEffectiveStackCount(pokemon);
+    return isZMaxOnlyMove(moveId) ? getZMaxMultiLensStrikes(lenses) : lenses;
   }
 
   /**
@@ -2892,15 +2899,19 @@ export class PokemonMultiHitModifier extends PokemonHeldItemModifier {
    * lens). Additional strikes beyond that are given a 0.25x damage multiplier, so 3 lenses (the player's cap since
    * 2026-11-13, 10 명세 1번) give 75/25/25/25.
    */
-  private applyDamageModifier(pokemon: Pokemon, damageMultiplier: NumberHolder): boolean {
-    if (pokemon.turnData.hitsLeft === pokemon.turnData.hitCount) {
+  private applyDamageModifier(pokemon: Pokemon, moveId: MoveId, damageMultiplier: NumberHolder): boolean {
+    // Local fork (2026-11-21, review fix): with no move use in flight (a simulated damage check such as the enemy AI's
+    // KO test, right after the turn data is reset: hitCount 0, hitsLeft -1) the hit counts as the first strike, not as
+    // an added 25% one
+    const noUseInFlight = pokemon.turnData.hitCount <= 0 || pokemon.turnData.hitsLeft < 0;
+    if (noUseInFlight || pokemon.turnData.hitsLeft === pokemon.turnData.hitCount) {
       damageMultiplier.value *= MULTI_LENS_FIRST_HIT_MULTIPLIER;
       return true;
     }
 
     // Local fork (2026-11-13): the same lens count as the hit count above, so an older save's 4th lens is not taken
     // for a Parental Bond strike
-    if (pokemon.turnData.hitCount - pokemon.turnData.hitsLeft !== this.getEffectiveStackCount(pokemon) + 1) {
+    if (pokemon.turnData.hitCount - pokemon.turnData.hitsLeft !== this.getStrikeCount(pokemon, moveId) + 1) {
       // Deal 25% damage for each remaining Multi Lens hit
       damageMultiplier.value *= 0.25;
       return true;
@@ -2916,6 +2927,22 @@ export class PokemonMultiHitModifier extends PokemonHeldItemModifier {
 
 /** Fork: the damage multiplier of the first hit of a move boosted by Multi Lens, whatever the lens count */
 export const MULTI_LENS_FIRST_HIT_MULTIPLIER = 0.75;
+
+/**
+ * Local fork (2026-11-21): the strikes Multi Lens adds to a Max / G-Max / Z / Z다이 attack. The user: "멀티렌즈는
+ * 1개/3개일 때 1번/2번 추가 공격, 75% / 25% / 25%, 부자유친 미적용": 1 or 2 lenses add one 25% strike, 3 (the player's
+ * cap) add two, so the move deals 75/25 or 75/25/25. An enemy copy of the player's team with more lenses gets two too.
+ * The move's own effects (Max Knuckle's Attack, a G-Max field ...) still come once, after the last strike
+ * (`MoveEffectPhase.triggerMoveEffects`).
+ * @param lenses - The lenses that count ({@linkcode PokemonMultiHitModifier.getEffectiveStackCount})
+ * @returns The added strikes
+ */
+export function getZMaxMultiLensStrikes(lenses: number): number {
+  if (lenses >= 3) {
+    return 2;
+  }
+  return lenses >= 1 ? 1 : 0;
+}
 
 export class PokemonFormChangeItemModifier extends PokemonHeldItemModifier {
   declare public type: FormChangeItemModifierType;
@@ -2960,6 +2987,16 @@ export class PokemonFormChangeItemModifier extends PokemonHeldItemModifier {
    * @returns `true` if the form change item was applied
    */
   override apply(pokemon: Pokemon, active: boolean): boolean {
+    // Local fork (2026-11-21): a plate changes no form any more (arceus-plates.ts; the user: "플레이트는 "타입 추가"
+    // 아이템으로 해두죠"). Added active (a reward, a save's, an enemy's), it becomes the holder's active plate and the
+    // others past PLATE_ACTIVE_LIMIT go off; taken away, nothing happens
+    if (isArceusPlate(this.formChangeItem)) {
+      if (active && this.active) {
+        activateArceusPlate(pokemon, this);
+      }
+      return false;
+    }
+
     const switchActive = this.active && !active;
 
     if (switchActive) {

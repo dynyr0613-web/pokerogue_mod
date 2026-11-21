@@ -1961,4 +1961,44 @@ export enum MoveId {
   /** 다이검무: the Max move of Swords Dance, Attack +3 */
   MAX_SWORDS_DANCE,
   // #endregion Z/Max moves (2026-11-16)
+  // #region Typed Judgments (2026-11-21)
+  // Local fork (2026-11-21): 심판의뭉치(<type>), Judgment with a fixed type, one per type but Normal, in `PokemonType`
+  // order (ids 959-975). TMs for Arceus only (the user: "심판의뭉치는 타입별 기술머신을 따로 만들어서 파티에 아르세우스가
+  // 있을때 드롭되고 아르세우스만 배울 수 있게 해두고"). Never insert in the middle: movesets are saved by numeric id.
+  // See src/data/moves/judgment-type-moves.ts.
+  /** 심판의뭉치(격투) */
+  JUDGMENT_FIGHTING,
+  /** 심판의뭉치(비행) */
+  JUDGMENT_FLYING,
+  /** 심판의뭉치(독) */
+  JUDGMENT_POISON,
+  /** 심판의뭉치(땅) */
+  JUDGMENT_GROUND,
+  /** 심판의뭉치(바위) */
+  JUDGMENT_ROCK,
+  /** 심판의뭉치(벌레) */
+  JUDGMENT_BUG,
+  /** 심판의뭉치(고스트) */
+  JUDGMENT_GHOST,
+  /** 심판의뭉치(강철) */
+  JUDGMENT_STEEL,
+  /** 심판의뭉치(불꽃) */
+  JUDGMENT_FIRE,
+  /** 심판의뭉치(물) */
+  JUDGMENT_WATER,
+  /** 심판의뭉치(풀) */
+  JUDGMENT_GRASS,
+  /** 심판의뭉치(전기) */
+  JUDGMENT_ELECTRIC,
+  /** 심판의뭉치(에스퍼) */
+  JUDGMENT_PSYCHIC,
+  /** 심판의뭉치(얼음) */
+  JUDGMENT_ICE,
+  /** 심판의뭉치(드래곤) */
+  JUDGMENT_DRAGON,
+  /** 심판의뭉치(악) */
+  JUDGMENT_DARK,
+  /** 심판의뭉치(페어리) */
+  JUDGMENT_FAIRY,
+  // #endregion Typed Judgments (2026-11-21)
 }

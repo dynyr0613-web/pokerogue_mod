@@ -32,12 +32,14 @@ import { getNaturalMaxExpLevel, isEndlessExpLevelCapLifted } from "#balance/endl
 import { getEnemyTrainerItemChance } from "#balance/enemy-trainer-buffs"; // Local fork (2026-11-12)
 import { STARTING_WAVE } from "#balance/misc";
 import { FRIENDSHIP_GAIN_FROM_BATTLE } from "#balance/starters";
+import { getSpecialtyArceusPlate } from "#data/arceus-plates"; // Local fork (2026-11-21): Arceus's plates
 import { initCommonAnims, initMoveAnim, loadCommonAnimAssets, loadMoveAnimAssets } from "#data/battle-anims";
 import { getDailyMysteryEncounter } from "#data/daily-run";
 import { allMoves, biomeDepths, modifierTypes } from "#data/data-lists";
 import { classicFinalBossDialogue } from "#data/dialogue";
 import { isEndlessRaidWave } from "#data/endless-raid";
-import { getTrainerBattleFormTier, newEnemyBattleFormItem } from "#data/enemy-battle-forms"; // Local fork (2026-11-10)
+// Local fork (2026-11-10); (2026-11-21) newFormChangeItem for a specialty-type trainer's Arceus's plate
+import { getTrainerBattleFormTier, newEnemyBattleFormItem, newFormChangeItem } from "#data/enemy-battle-forms";
 import type { SpeciesFormChangeTrigger } from "#data/form-change-triggers";
 import {
   SpeciesFormChangeItemTrigger,
@@ -1901,7 +1903,9 @@ export class BattleScene extends SceneBase {
             return 2; // Aqua Breed
         }
       }
-      if (species.speciesId === SpeciesId.SILVALLY || species.speciesId === SpeciesId.ARCEUS) {
+      // Local fork (2026-11-21): not Arceus any more. It stays Normal and holds that type's plate instead
+      // (arceus-plates.ts, generateEnemyModifiers; the user: "기존의 타입 체인지는 없애두고, 표시 타입은 노말 그대로이도록")
+      if (species.speciesId === SpeciesId.SILVALLY) {
         // Would probably never happen, but might as well
         return this.currentBattle.trainer.config.specialtyType;
       }
@@ -3012,6 +3016,18 @@ export class BattleScene extends SceneBase {
         const formItem = newEnemyBattleFormItem(enemyPokemon);
         if (formItem) {
           this.addEnemyModifier(formItem, true);
+        }
+      }
+      // Local fork (2026-11-21): a specialty-type trainer's Arceus stays Normal (getSpeciesFormIndex) and holds that
+      // type's plate, active, not transferable (arceus-plates.ts; the user: "플레이트는 "타입 추가"아이템으로 해두죠")
+      const specialtyType =
+        this.currentBattle.battleType === BattleType.TRAINER && this.currentBattle.trainer?.config.hasSpecialtyType()
+          ? this.currentBattle.trainer.config.specialtyType
+          : undefined;
+      for (const enemyPokemon of party) {
+        const plate = getSpecialtyArceusPlate(enemyPokemon, specialtyType);
+        if (plate != null) {
+          this.addEnemyModifier(newFormChangeItem(plate, enemyPokemon), true);
         }
       }
       this.updateModifiers(false);

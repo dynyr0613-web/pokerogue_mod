@@ -20,6 +20,8 @@ import {
 } from "#balance/starters";
 import { EGG_LIMIT } from "#constants/egg-limit";
 import { getStarterAlphaBoost, normalizeAlphaBoost } from "#data/alpha-pokemon";
+// Local fork (2026-11-21): Arceus's type forms are for the Pokédex only (no form-cycle control for them)
+import { cyclesStarterSelectableFormsOnly } from "#data/arceus-plates";
 import { allAbilities, allMoves } from "#data/data-lists";
 import { Egg } from "#data/egg";
 import { getNatureName } from "#data/nature";
@@ -3187,10 +3189,16 @@ export class StarterSelectUiHandler extends MessageUiHandler {
     this.canCycle.ability = [hasAbility1, hasAbility2, hasHiddenAbility].filter(a => a).length > 1;
 
     // TODO: can this be improved to not be `.filter().map().filter()`?
+    // Local fork (2026-11-21): Arceus has no form changes any more (its plates add a type, arceus-plates.ts), which would
+    // make all its type forms count here; only its starter-selectable one (Normal) does, so a save with type forms
+    // caught (1.1.0) shows no form-cycle control that would do nothing (CYCLE_FORM lands on starter-selectable forms only)
+    const selectableFormsOnly = cyclesStarterSelectableFormsOnly(species.speciesId);
     this.canCycle.form =
       species.forms
         .filter(
-          f => f.isStarterSelectable || !speciesDataRegistry.getFormChanges(species.speciesId)?.find(fc => fc.formKey),
+          f =>
+            f.isStarterSelectable
+            || (!selectableFormsOnly && !speciesDataRegistry.getFormChanges(species.speciesId)?.find(fc => fc.formKey)),
         )
         .map((_, f) => dexEntry.caughtAttr & globalScene.gameData.getFormAttr(f))
         .filter(f => f).length > 1;

@@ -11,6 +11,7 @@ import { MoveFlags } from "#enums/move-flags";
 import { MoveId } from "#enums/move-id";
 import type { PokemonType } from "#enums/pokemon-type";
 import type { Pokemon } from "#field/pokemon";
+import { getJudgmentAnimSourceId } from "#moves/judgment-type-moves"; // Local fork (2026-11-21): typed Judgments
 import type { nil } from "#types/common";
 import { coerceArray } from "#utils/array";
 import { getFrameMs } from "#utils/common";
@@ -435,6 +436,16 @@ export async function initCommonAnims(): Promise<void> {
   await Promise.allSettled(commonAnimFetches);
 }
 
+/**
+ * Local fork (2026-11-21): the name of the file in `battle-anims/` that `move`'s animation is read from: its own
+ * (`toKebabCase(MoveId[move])`), except for the typed Judgments (심판의뭉치(<type>)), which all read Judgment's
+ * `judgment.json` (no copied files, no 404 for `judgment-fire.json` ...). The animation is still stored under `move`.
+ * @param move - The move whose animation is loaded
+ */
+export function getMoveAnimFileName(move: MoveId): string {
+  return toKebabCase(MoveId[getJudgmentAnimSourceId(move)]);
+}
+
 export function initMoveAnim(move: MoveId): Promise<void> {
   return new Promise(resolve => {
     if (moveAnims.has(move)) {
@@ -463,7 +474,7 @@ export function initMoveAnim(move: MoveId): Promise<void> {
           : MoveId.TAIL_WHIP;
 
       const fetchAnimAndResolve = (move: MoveId) => {
-        cachedFetch(`./battle-anims/${toKebabCase(MoveId[move])}.json`)
+        cachedFetch(`./battle-anims/${getMoveAnimFileName(move)}.json`)
           .then(response => {
             const contentType = response.headers.get("content-type");
             if (!response.ok || contentType?.indexOf("application/json") === -1) {

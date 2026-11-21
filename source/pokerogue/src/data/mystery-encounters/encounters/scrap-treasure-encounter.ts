@@ -84,17 +84,28 @@ export const scrapTreasureDice = {
 /**
  * The intro: the existing 809-gigantamax art as a dark silhouette of a scrap heap, the way the official Trash to
  * Treasure shows its Garbodor (tint 0.4, scale 1.5)
+ * Local fork (2026-11-21), in-game check: Garbodor's numbers did not suit this art. At 1.5 the tall Melmetal stood
+ * 58 px above the top of the screen (only its legs and fists showed), and at 0.4 the grey-and-gold body read plainly
+ * as Melmetal rather than a heap. 0.85 fits the whole body under the top edge, and a 0.8 tint makes it the dark
+ * silhouette this was meant to be, so option 1's "what is the heap?" still holds until the battle
+ * Local fork (2026-11-21): replaced by a drawn scrap heap (the user: "고철 속 보물 그림을 새로 만들어보죠, 멜메탈의
+ * 실루엣이 약간 보이는 고철 더미 느낌으로", "틈에 검은색 있는거 좀 버리고, 너무 과하게 복잡한거 버리고, 나머지 틈은
+ * 멜메탈 색으로 채워서", "차라리 레퍼런스 이미지에서 시작해도 됩니다", "C 다듬음으로 가죠"): the user's reference heap
+ * with its top risen into a head and round shoulders, the gold ring nut on top as Melmetal's head with a red eye, the
+ * gaps in Melmetal's colours. Made by tools/port/scrap_art/wf/shape_final/make.py, installed by
+ * tools/port/scrap_art/install_heap.py. 91x82, drawn at 1 standing on the field like the old one (y 8)
  */
+export const SCRAP_TREASURE_SPRITE_KEY = "scrap_treasure_heap";
+
 function getScrapTreasureSpriteConfigs(): MysteryEncounterSpriteConfig[] {
   return [
     {
-      spriteKey: SpeciesId.MELMETAL.toString() + "-gigantamax",
-      fileRoot: "pokemon",
+      spriteKey: SCRAP_TREASURE_SPRITE_KEY,
+      fileRoot: "mystery-encounters",
       hasShadow: false,
       disableAnimation: true,
-      scale: 1.5,
+      scale: 1,
       y: 8,
-      tint: 0.4,
     },
   ];
 }

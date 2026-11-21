@@ -180,16 +180,16 @@ describe("Custom mystery encounter - Treasure in the Scrap (SCRAP_TREASURE)", ()
       expect(ScrapTreasureEncounter.dialogue.encounterOptionsDialogue?.description).toBe(`${namespace}:description`);
       expect(ScrapTreasureEncounter.dialogue.encounterOptionsDialogue?.query).toBe(`${namespace}:query`);
 
-      // the existing G-Max Melmetal art as a silhouette, the way the official shows its Garbodor
+      // 11-21: a drawn scrap heap with Melmetal faintly in it (the user's pick "C 다듬음"), drawn at 1
       expect(ScrapTreasureEncounter.spriteConfigs).toHaveLength(1);
       expect(ScrapTreasureEncounter.spriteConfigs[0]).toMatchObject({
-        spriteKey: "809-gigantamax",
-        fileRoot: "pokemon",
+        spriteKey: "scrap_treasure_heap",
+        fileRoot: "mystery-encounters",
         hasShadow: false,
         disableAnimation: true,
-        scale: 1.5,
-        tint: 0.4,
+        scale: 1,
       });
+      expect(ScrapTreasureEncounter.spriteConfigs[0].tint ?? 0).toBe(0);
 
       expect(i18next.t(`${namespace}:title`)).toBe("Treasure in the Scrap");
       expect(i18next.t(`${namespace}:option.1.tooltip`)).toBe("(-) A very hard battle\n(+) Special Rewards");

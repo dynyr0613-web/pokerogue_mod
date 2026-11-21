@@ -481,7 +481,7 @@
   },
   "multitype": {
     "name": "Multitype",
-    "description": "Changes the Pokémon’s type to match the Plate it holds."
+    "description": "Takes on the type matchups of the Plates it holds and powers up moves of their types. Its type stays Normal."
   },
   "flowerGift": {
     "name": "Flower Gift",

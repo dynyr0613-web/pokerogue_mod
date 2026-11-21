@@ -32,7 +32,6 @@ import { MoveStyle } from "#enums/move-style";
 import type { Pokemon } from "#field/pokemon";
 import type { Move } from "#moves/move";
 import type { PokemonMove } from "#moves/pokemon-move";
-import { isZMaxOnlyMove } from "#moves/zmax-data";
 
 /** What a style does to a move */
 export interface MoveStyleRule {
@@ -78,10 +77,13 @@ export const MOVE_STYLE_EXCLUDED_MOVES: ReadonlySet<MoveId> = new Set([MoveId.DR
 export const MOVE_STYLE_SKIPS_FIXED_DAMAGE = true;
 
 /**
- * Whether the player is asked for a style when choosing this move slot: a player's damaging move that is not a Z-Move,
- * Max or G-Max move (a converted slot), Struggle, one of {@linkcode MOVE_STYLE_EXCLUDED_MOVES}, a delayed attack or
- * (with {@linkcode MOVE_STYLE_SKIPS_FIXED_DAMAGE}) a fixed-damage or one-hit KO move. Fake Out, First Impression, Upper
- * Hand and multi-hit moves are offered.
+ * Whether the player is asked for a style when choosing this move slot: a player's damaging move that is not Struggle,
+ * one of {@linkcode MOVE_STYLE_EXCLUDED_MOVES}, a delayed attack or (with {@linkcode MOVE_STYLE_SKIPS_FIXED_DAMAGE}) a
+ * fixed-damage or one-hit KO move. Fake Out, First Impression, Upper Hand and multi-hit moves are offered.
+ *
+ * Local fork (2026-11-21): a converted slot's Z / Max / G-Max / Z다이 attack is offered too (the user: "기술 스타일
+ * 적용"); it is read as the move it became (priority 0, so 강공 is x1.5, not the priority moves' x2). Its Z status moves
+ * and Max Guard are status moves; Guardian of Alola is fixed damage.
  *
  * Delayed attacks (Future Sight, Doom Desire; added after review, 2026-11-20) hit two turns later, long after the use's
  * `MoveEndPhase`, so the style's power never reaches the hit: the menu would show 강공 power the hit does not have,
@@ -90,7 +92,7 @@ export const MOVE_STYLE_SKIPS_FIXED_DAMAGE = true;
  * @param slot - The chosen move slot
  */
 export function isMoveStyleOffered(pokemon: Pokemon, slot: PokemonMove | undefined): boolean {
-  if (slot == null || !pokemon.isPlayer() || slot.transform != null) {
+  if (slot == null || !pokemon.isPlayer()) {
     return false;
   }
   const move = slot.getMove();
@@ -100,7 +102,6 @@ export function isMoveStyleOffered(pokemon: Pokemon, slot: PokemonMove | undefin
     || move.id === MoveId.NONE
     || move.id === MoveId.STRUGGLE
     || MOVE_STYLE_EXCLUDED_MOVES.has(move.id)
-    || isZMaxOnlyMove(move.id)
     || move.hasAttr("DelayedAttackAttr")
   ) {
     return false;

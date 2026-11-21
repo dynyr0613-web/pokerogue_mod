@@ -21,6 +21,7 @@ import {
   MasterTmModifier,
 } from "#modifiers/custom-consumables";
 import { MasterTmModifierType } from "#modifiers/modifier-type";
+import { JUDGMENT_TYPE_MOVE_IDS } from "#moves/judgment-type-moves";
 import { PokemonMove } from "#moves/pokemon-move";
 import { isZMaxOnlyMove } from "#moves/zmax-data";
 import { GameManager } from "#test/framework/game-manager";
@@ -254,8 +255,15 @@ describe("Custom items - Master TM (마스터 기술머신)", () => {
     }
     expect(MASTER_TM_EXCLUDED_MOVES).toEqual(new Set([MoveId.NONE, MoveId.STRUGGLE]));
     expect(allMoves.filter(m => m.isUnimplemented).every(m => !moves.includes(m.id))).toBe(true);
+    // Local fork (2026-11-21), review fix: and the typed Judgments, which it offers to Arceus (or a fusion with it)
+    // only (custom-judgment-tms-1121.test.ts)
+    expect(moves.some(m => JUDGMENT_TYPE_MOVE_IDS.includes(m))).toBe(false);
     const implemented = allMoves.filter(
-      m => !m.isUnimplemented && !MASTER_TM_EXCLUDED_MOVES.has(m.id) && !isZMaxOnlyMove(m.id),
+      m =>
+        !m.isUnimplemented
+        && !MASTER_TM_EXCLUDED_MOVES.has(m.id)
+        && !isZMaxOnlyMove(m.id)
+        && !JUDGMENT_TYPE_MOVE_IDS.includes(m.id),
     );
     expect(moves).toHaveLength(implemented.length - 2);
 

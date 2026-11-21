@@ -38,6 +38,7 @@ import { applyFilteredMoveAttrs, applyMoveAttrs } from "#moves/apply-attrs";
 import type { Move, MoveAttr } from "#moves/move";
 import { getAnimMoveId, getBaseMoveId } from "#moves/move-transform"; // Local fork (2026-11-16): Z / Max moves
 import { isFieldTargeted } from "#moves/move-utils";
+import { isZMaxOnlyMove } from "#moves/zmax-data"; // Local fork (2026-11-21): Z / Max effects once under Multi Lens
 import { PokemonPhase } from "#phases/pokemon-phase";
 import { DamageAchv } from "#system/achv";
 import type { nil } from "#types/common";
@@ -625,14 +626,20 @@ export class MoveEffectPhase extends PokemonPhase {
     firstTarget?: boolean | null,
     selfTarget?: boolean,
   ): void {
+    const zMaxOnce = isZMaxOnlyMove(this.move.id);
     applyFilteredMoveAttrs(
       (attr: MoveAttr) =>
         attr.is("MoveEffectAttr")
         && attr.trigger === triggerType
         && (selfTarget == null || attr.selfTarget === selfTarget)
-        && (!attr.firstHitOnly || this.firstHit)
+        // Local fork (2026-11-21): a Z / Max / G-Max attack struck more than once by Multi Lens keeps its effects (Max
+        // Knuckle's Attack, a G-Max field, Clangorous Soulblaze's stats ...) to one use, after the last strike or the
+        // target's faint; a single strike is its last hit, as before. Only the pre-damage effects run on every strike.
+        // A first-hit-only effect of such a move (G-Max Gold Rush's coins) is that one use too (review fix)
+        && (!attr.firstHitOnly || this.firstHit || (zMaxOnce && this.lastHit))
         && (!attr.lastHitOnly || this.lastHit)
-        && (!attr.firstTargetOnly || (firstTarget ?? true)),
+        && (!attr.firstTargetOnly || (firstTarget ?? true))
+        && (!zMaxOnce || triggerType === MoveEffectTrigger.PRE_APPLY || this.lastHit),
       user,
       target,
       this.move,

@@ -39,6 +39,8 @@ import {
   MINI_SPRITE_SCALE,
   normalizeAlphaBoost,
 } from "#data/alpha-pokemon";
+// Local fork (2026-11-21): Arceus's plates (the type chart, and who takes one)
+import { getPlateDefenseTypes, holdsArceusPlate, isArceus, isArceusPlate } from "#data/arceus-plates";
 import type { SuppressAbilitiesTag } from "#data/arena-tag";
 // Local fork (2026-11-11): ConditionalProtectTag for the Master Punching Glove's 1/4 through Quick Guard / Mat Block
 // Local fork (2026-11-19): getWonderRoomStat for Wonder Room (1.2.0 D6)
@@ -184,6 +186,8 @@ import {
   TempStatStageBoosterModifier,
 } from "#modifiers/modifier";
 import { applyMoveAttrs } from "#moves/apply-attrs";
+import { isJudgmentTypeMove } from "#moves/judgment-type-moves"; // Local fork (2026-11-21): typed Judgments
+import { removeStrayJudgmentTypeMoves } from "#moves/judgment-type-moveset"; // Local fork (2026-11-21): review fix
 import type { HitsTagAttr, Move } from "#moves/move";
 import { getAnimMoveId, getSlotMove } from "#moves/move-transform"; // Local fork (2026-11-16): Z / Max moves
 import { getMoveTargets } from "#moves/move-utils";
@@ -2306,7 +2310,14 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     // so the indexes stay in step; a Pokémon left with nothing is simply not eligible.
     learnableMoves = learnableMoves.filter(([, moveId]) => {
       const move = allMoves[moveId];
-      return !!move && !move.isUnimplemented && !isZMaxOnlyMove(moveId);
+      return (
+        !!move
+        && !move.isUnimplemented
+        && !isZMaxOnlyMove(moveId)
+        // Local fork (2026-11-21): a typed Judgment (심판의뭉치(<type>)) comes back only to Arceus or a fusion with it
+        // (the user: "아르세우스만 배울 수 있게"), e.g. not to the other half after a fusion with Arceus is undone
+        && (!isJudgmentTypeMove(moveId) || this.hasSpecies(SpeciesId.ARCEUS))
+      );
     });
 
     // Sort by source in descending order, so the moves with a species prefix will be at the top
@@ -2988,6 +2999,24 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
   }
 
   /**
+   * Local fork (2026-11-21): {@linkcode isGrounded} for the rules that take a Flying type's immunity to Ground moves
+   * away (Smack Down's and Thousand Arrows' fall-down, `FallDownAttr`; Thousand Arrows' neutral hit,
+   * `NeutralDamageAgainstFlyingTypeAttr`): an active Sky Plate's Flying type (arceus-plates.ts) counts as Flying here, so
+   * the holder is airborne for them as a real Flying type is, until it is forcibly grounded (Gravity, Ingrain, Smack
+   * Down / Thousand Arrows). Everything else (hazards, terrain, Roost ...) asks {@linkcode isGrounded}, where the plate
+   * does not count: the user asked for the type chart only ("플레이트를 지니면 해당 타입의 방어 상성이 적용되도록").
+   * @param ignoreSemiInvulnerable - As {@linkcode isGrounded}'s
+   * @param useIllusion - As {@linkcode isGrounded}'s; an illusion hides the plate too ({@linkcode getPlateDefenseTypes})
+   * @returns Whether this Pokemon is grounded against Ground moves' immunity rules
+   */
+  public isGroundedAgainstGroundMoves(ignoreSemiInvulnerable = false, useIllusion = false): boolean {
+    if (!this.isGrounded(ignoreSemiInvulnerable, useIllusion)) {
+      return false;
+    }
+    return this.isForciblyGrounded() || !getPlateDefenseTypes(this, useIllusion).includes(PokemonType.FLYING);
+  }
+
+  /**
    * @returns Whether this Pokemon is grounded by the effect of a move or ability
    * @see {@linkcode isGrounded}
    */
@@ -3278,6 +3307,14 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     }
 
     const types = this.getTypes({ returnOriginalTypesIfStellar: true, useIllusion });
+    // Local fork (2026-11-21): an active plate's type defends too, in the type chart only (immunities included; not the
+    // shown types, STAB, weather, status or grounding), unless the holder is Terastallized to a type other than Stellar
+    // (arceus-plates.ts; the user: "플레이트를 지니면 해당 타입의 방어 상성이 적용되도록")
+    for (const plateType of getPlateDefenseTypes(this, useIllusion)) {
+      if (!types.includes(plateType)) {
+        types.push(plateType);
+      }
+    }
     const { arena } = globalScene;
 
     // All Ground-type moves (other than Thousand Arrows) are rendered ineffective against opponents
@@ -3312,11 +3349,13 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     }
 
     // Handle strong winds lowering effectiveness of types super effective against pure flying
+    // Local fork (2026-11-21): an active Sky Plate's Flying type too (arceus-plates.ts): it defends as a real Flying
+    // type does, so Strong Winds take its weaknesses away the same way
     if (
       !ignoreStrongWinds
       && arena.weatherType === WeatherType.STRONG_WINDS
       && !isWeatherSuppressed()
-      && this.isOfType(PokemonType.FLYING)
+      && (this.isOfType(PokemonType.FLYING) || getPlateDefenseTypes(this, useIllusion).includes(PokemonType.FLYING))
       && getTypeDamageMultiplier(moveType, PokemonType.FLYING) === 2
     ) {
       multi.value /= 2;
@@ -6787,6 +6826,12 @@ export class PlayerPokemon extends Pokemon {
         return true;
       }
     }
+    // Local fork (2026-11-21): a plate changes no form any more (arceus-plates.ts; the user: "플레이트는 "타입 추가"
+    // 아이템으로 해두죠"): it suits Arceus (or a fusion with it) that does not hold that plate yet, as the reward pool
+    // offers it; any other Pokémon is "no effect"
+    if (isArceusPlate(item)) {
+      return isArceus(this) && !holdsArceusPlate(this, item);
+    }
     return speciesDataRegistry
       .getFormChanges(this.species.speciesId)
       .filter(fc => fc.trigger.hasTriggerType(SpeciesFormChangeItemTrigger) && fc.preFormKey === this.getFormKey())
@@ -7160,6 +7205,9 @@ export class PlayerPokemon extends Pokemon {
 
   clearFusionSpecies(): void {
     super.clearFusionSpecies();
+    // Local fork (2026-11-21), review fix: the other half of an unspliced fusion with Arceus loses the typed Judgments
+    // (심판의뭉치(<type>), "아르세우스만 배울 수 있게"); Arceus itself keeps them (judgment-type-moveset.ts)
+    removeStrayJudgmentTypeMoves(this);
   }
 
   /**

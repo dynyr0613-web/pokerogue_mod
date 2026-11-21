@@ -1793,7 +1793,7 @@
   },
   "judgment": {
     "name": "Judgment",
-    "effect": "The user releases countless shots of light at the target. This move’s type changes depending on the kind of Plate or Memory Disc the user is holding, if it has the Multitype or RKS System ability."
+    "effect": "The user releases countless shots of light at the target. This move stays Normal type even if the user holds a Plate."
   },
   "bugBite": {
     "name": "Bug Bite",
@@ -2869,7 +2869,7 @@
   },
   "multiAttack": {
     "name": "Multi-Attack",
-    "effect": "Cloaking itself in powerful energy, the user slams into the target to inflict damage. This move’s type changes depending on the kind of Memory Disc or Plate the user is holding, if it has the RKS System or Multitype ability."
+    "effect": "Cloaking itself in powerful energy, the user slams into the target to inflict damage. This move’s type changes depending on the kind of Memory Disc the user is holding, if it has the RKS System ability."
   },
   "tenMillionVoltThunderbolt": {
     "name": "10,000,000 Volt Thunderbolt",
@@ -3830,5 +3830,73 @@
   "maxSwordsDance": {
     "name": "Max Swords Dance",
     "effect": "The Max Move of Swords Dance. A frenetic dance at full power that drastically boosts the user's Attack stat."
+  },
+  "judgmentFighting": {
+    "name": "Judgment (Fighting)",
+    "effect": "The user releases countless shots of light at the target. A Fighting-type Judgment that only Arceus can learn."
+  },
+  "judgmentFlying": {
+    "name": "Judgment (Flying)",
+    "effect": "The user releases countless shots of light at the target. A Flying-type Judgment that only Arceus can learn."
+  },
+  "judgmentPoison": {
+    "name": "Judgment (Poison)",
+    "effect": "The user releases countless shots of light at the target. A Poison-type Judgment that only Arceus can learn."
+  },
+  "judgmentGround": {
+    "name": "Judgment (Ground)",
+    "effect": "The user releases countless shots of light at the target. A Ground-type Judgment that only Arceus can learn."
+  },
+  "judgmentRock": {
+    "name": "Judgment (Rock)",
+    "effect": "The user releases countless shots of light at the target. A Rock-type Judgment that only Arceus can learn."
+  },
+  "judgmentBug": {
+    "name": "Judgment (Bug)",
+    "effect": "The user releases countless shots of light at the target. A Bug-type Judgment that only Arceus can learn."
+  },
+  "judgmentGhost": {
+    "name": "Judgment (Ghost)",
+    "effect": "The user releases countless shots of light at the target. A Ghost-type Judgment that only Arceus can learn."
+  },
+  "judgmentSteel": {
+    "name": "Judgment (Steel)",
+    "effect": "The user releases countless shots of light at the target. A Steel-type Judgment that only Arceus can learn."
+  },
+  "judgmentFire": {
+    "name": "Judgment (Fire)",
+    "effect": "The user releases countless shots of light at the target. A Fire-type Judgment that only Arceus can learn."
+  },
+  "judgmentWater": {
+    "name": "Judgment (Water)",
+    "effect": "The user releases countless shots of light at the target. A Water-type Judgment that only Arceus can learn."
+  },
+  "judgmentGrass": {
+    "name": "Judgment (Grass)",
+    "effect": "The user releases countless shots of light at the target. A Grass-type Judgment that only Arceus can learn."
+  },
+  "judgmentElectric": {
+    "name": "Judgment (Electric)",
+    "effect": "The user releases countless shots of light at the target. An Electric-type Judgment that only Arceus can learn."
+  },
+  "judgmentPsychic": {
+    "name": "Judgment (Psychic)",
+    "effect": "The user releases countless shots of light at the target. A Psychic-type Judgment that only Arceus can learn."
+  },
+  "judgmentIce": {
+    "name": "Judgment (Ice)",
+    "effect": "The user releases countless shots of light at the target. An Ice-type Judgment that only Arceus can learn."
+  },
+  "judgmentDragon": {
+    "name": "Judgment (Dragon)",
+    "effect": "The user releases countless shots of light at the target. A Dragon-type Judgment that only Arceus can learn."
+  },
+  "judgmentDark": {
+    "name": "Judgment (Dark)",
+    "effect": "The user releases countless shots of light at the target. A Dark-type Judgment that only Arceus can learn."
+  },
+  "judgmentFairy": {
+    "name": "Judgment (Fairy)",
+    "effect": "The user releases countless shots of light at the target. A Fairy-type Judgment that only Arceus can learn."
   }
 }

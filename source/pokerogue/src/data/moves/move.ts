@@ -17,6 +17,7 @@ import { applyAbAttrs } from "#abilities/apply-ab-attrs";
 import { loggedInUser } from "#app/account";
 import { globalScene } from "#app/global-scene";
 import { getPokemonNameWithAffix } from "#app/messages";
+import { applyPlatePower } from "#data/arceus-plates"; // Local fork (2026-11-21): Arceus's plates x1.2
 import type { EntryHazardTag, PendingHealTag } from "#data/arena-tag";
 // Local fork (2026-11-14): custom moves. `hasGrassyEffect` (Grassy Terrain or the Garden) and the shared side-tag swap
 import { hasGrassyEffect, SWAPPABLE_SIDE_TAGS, swapSideArenaTags, WeakenMoveTypeTag } from "#data/arena-tag";
@@ -126,6 +127,8 @@ import {
   invalidSleepTalkMoves,
   invalidTelekinesisSpecies,
 } from "#moves/invalid-moves";
+// Local fork (2026-11-21): typed Judgments (judgment-type-moves.ts imports only enums); review fix: who can use them
+import { canUseJudgmentTypeMove, JUDGMENT_TYPE_MOVES } from "#moves/judgment-type-moves";
 import {
   consecutiveUseRestriction,
   counterAttackConditionBoth,
@@ -1278,6 +1281,9 @@ export abstract class Move implements Localizable {
     if (!this.hasAttr("TypelessAttr")) {
       globalScene.arena.applyTags(WeakenMoveTypeTag, typeChangeHolder.value, power);
       globalScene.applyModifiers(AttackTypeBoosterModifier, source.isPlayer(), source, typeChangeHolder.value, power);
+      // Local fork (2026-11-21): an active plate x1.2 on its type's moves by the move's final type, multiplying with the
+      // type-boosting items as they do (arceus-plates.ts; the user: "데미지 증폭 효과는 넣어둡시다")
+      applyPlatePower(source, source.getMoveType(this), power);
     }
 
     // Local fork (2026-11-11): Punching Glove x1.1 on punching moves / Master Punching Glove x1.2 on contact moves, as
@@ -1469,10 +1475,17 @@ export abstract class Move implements Localizable {
    * @param user - The {@linkcode Pokemon} using the move
    * @param restrictSpread - (Default `false`) Whether the enhancing effect should ignore multi-target moves
    * @param target - (Optional) The targeted pokemon, used for Pollen Puff
+   * @param allowZMax - Local fork (2026-11-21): (Default `false`) Whether a Z / Max / G-Max attack may get strikes;
+   *   only Multi Lens asks with `true` (Parental Bond never doubles them)
    * @returns Whether this Move can be given additional strikes.
    */
   // TODO: Remove target parameter used solely to allow Pollen Puff to only multi strike enemies
-  public canBeMultiStrikeEnhanced(user: Pokemon, restrictSpread = false, target?: Pokemon | null): boolean {
+  public canBeMultiStrikeEnhanced(
+    user: Pokemon,
+    restrictSpread = false,
+    target?: Pokemon | null,
+    allowZMax = false,
+  ): boolean {
     if (this.isChargingMove()) {
       return false;
     }
@@ -1511,9 +1524,11 @@ export abstract class Move implements Localizable {
       return false;
     }
 
-    // Local fork (2026-11-16): Z / Max moves: Max, G-Max, Z and Z다이 attacks are never doubled (Parental Bond, Multi
-    // Lens); a converted slot's derived move has the Max / Z id, so this covers both (main games: one strike only)
-    if (isZMaxOnlyMove(this.id)) {
+    // Local fork (2026-11-16): Z / Max moves: Max, G-Max, Z and Z다이 attacks are never doubled by Parental Bond; a
+    // converted slot's derived move has the Max / Z id, so this covers both (main games: one strike only).
+    // Local fork (2026-11-21): Multi Lens strikes them (`allowZMax`, the user: "멀티렌즈는 1개/3개일 때 1번/2번 추가
+    // 공격, 75% / 25% / 25%, 부자유친 미적용"), except a fixed-damage one (Guardian of Alola's 3/4 of the HP)
+    if (isZMaxOnlyMove(this.id) && (!allowZMax || this.hasAttr("FixedDamageAttr"))) {
       return false;
     }
 
@@ -7041,7 +7056,9 @@ export class NeutralDamageAgainstFlyingTypeAttr extends MoveTypeChartOverrideAtt
     const [multiplier, types] = args;
     // Thousand Arrows deals super-effective damage to flying types in Inverse Battles
     // https://replay.pokemonshowdown.com/gen9nationaldex-2536869784-17h3xwyxhlb6uaj6n30acyyligy93s6pw
-    if (target.isGrounded(true) || !types.includes(PokemonType.FLYING) || multiplier.value > 0) {
+    // Local fork (2026-11-21): an active Sky Plate's Flying type (in `types`, arceus-plates.ts) is airborne here as a
+    // real Flying type is, so Thousand Arrows hits its holder neutrally too
+    if (target.isGroundedAgainstGroundMoves(true) || !types.includes(PokemonType.FLYING) || multiplier.value > 0) {
       return false;
     }
     multiplier.value = 1;
@@ -7508,7 +7525,9 @@ export class FallDownAttr extends AddBattlerTagAttr {
   apply(user: Pokemon, target: Pokemon, move: Move, args: any[]): boolean {
     // Smack Down and similar only apply their effects if the target is already ungrounded,
     // barring any prior semi-invulnerability.
-    if (target.isGrounded(true)) {
+    // Local fork (2026-11-21): an active Sky Plate's holder counts as ungrounded here (arceus-plates.ts), so it falls
+    // down and loses the plate's Ground immunity as a real Flying type does
+    if (target.isGroundedAgainstGroundMoves(true)) {
       return false;
     }
 
@@ -14693,6 +14712,17 @@ export function initMoves() {
     new SelfStatusMove(MoveId.MAX_SWORDS_DANCE, PokemonType.NORMAL, -1, 20, -1, 0, 8) //
       .attr(StatStageChangeAttr, [Stat.ATK], ZMAX_RULES.maxSwordsDanceStages, true),
     // #endregion Z/Max moves (2026-11-16)
+    // #region Typed Judgments (2026-11-21)
+    // Local fork (2026-11-21): 심판의뭉치(<type>), pushed in `MoveId` order right after MAX_SWORDS_DANCE (the user:
+    // "심판의뭉치는 타입별 기술머신을 따로 만들어서 파티에 아르세우스가 있을때 드롭되고 아르세우스만 배울 수 있게 해두고").
+    // Judgment's numbers with a fixed type: no `FormChangeItemTypeAttr`. Arceus's TMs only (judgment-type-moves.ts).
+    // Local fork (2026-11-21), review fix: and they fail ("But it failed!") for a user that is not Arceus, fused with it
+    // or transformed into it (`canUseJudgmentTypeMove`), where the species-specific moves fail (sequence 3)
+    ...JUDGMENT_TYPE_MOVES.map(([type, id]) =>
+      new AttackMove(id, type, MoveCategory.SPECIAL, 100, 100, 10, -1, 0, 4) //
+        .condition(user => canUseJudgmentTypeMove(user), 3),
+    ),
+    // #endregion Typed Judgments (2026-11-21)
   );
   // Local fork (2026-11-14): custom moves. `allMoves` is indexed by `MoveId`, so an entry out of order would silently
   // shift every move after it (same guard as `initAbilities`)

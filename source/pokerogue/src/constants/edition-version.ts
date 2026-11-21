@@ -6,7 +6,7 @@
 // 읽어주세요.txt (test/tests/custom/custom-edition-version.test.ts checks that the three agree).
 
 /** The edition's version, e.g. `"1.1.0"` (numbers and dots only: saves compare it number by number) */
-export const EDITION_VERSION = "1.1.0";
+export const EDITION_VERSION = "1.2.0";
 
 /** Whether the edition is still a beta: the title then shows "(베타)" after the version */
 export const EDITION_IS_BETA = true;

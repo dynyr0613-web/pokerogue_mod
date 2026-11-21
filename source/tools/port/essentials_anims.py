@@ -473,9 +473,13 @@ def png_decode(path):
             out[o:o + w * 4] = line
             o += w * 4
     elif ct == 2 and bd == 8:
+        # tRNS on an RGB image is a colour key: pixels of exactly that colour are transparent (several PRAS sheets,
+        # e.g. Corkscrew Crash with white, use this instead of an alpha channel)
+        key = (trns[1], trns[3], trns[5]) if trns and len(trns) >= 6 else None
         for line in rows:
             for x in range(w):
-                out[o:o + 4] = bytes((line[3 * x], line[3 * x + 1], line[3 * x + 2], 255))
+                rgb = (line[3 * x], line[3 * x + 1], line[3 * x + 2])
+                out[o:o + 4] = bytes((*rgb, 0 if rgb == key else 255))
                 o += 4
     elif ct in (0, 3, 4):
         if ct == 3:
@@ -500,7 +504,8 @@ def png_decode(path):
                     out[o:o + 4] = pal[v]
                 else:
                     g = v * 255 // mask
-                    out[o:o + 4] = bytes((g, g, g, 255))
+                    gray_key = ((trns[0] << 8) | trns[1]) if trns and len(trns) >= 2 else None
+                    out[o:o + 4] = bytes((g, g, g, 0 if v == gray_key else 255))
                 o += 4
     else:
         raise ValueError(f"{path}: colour type {ct} / depth {bd} not supported")

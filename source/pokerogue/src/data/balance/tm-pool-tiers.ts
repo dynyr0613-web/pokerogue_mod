@@ -329,6 +329,26 @@ export const tmPoolTiers: TmPoolTiers = {
   [MoveId.SUPERCELL_SLAM]: ModifierTier.ULTRA,
   [MoveId.PSYCHIC_NOISE]: ModifierTier.GREAT,
   [MoveId.UPPER_HAND]: ModifierTier.COMMON,
+  // Local fork (2026-11-21): the typed Judgments (심판의뭉치(<type>)), 하이퍼볼 등급, learned by Arceus only (the user:
+  // "심판의뭉치는 타입별 기술머신을 따로 만들어서 파티에 아르세우스가 있을때 드롭되고 아르세우스만 배울 수 있게 해두고").
+  // Their ids are the highest, so they take the last TM numbers and every other TM keeps its number (`getTmNumber`).
+  [MoveId.JUDGMENT_FIGHTING]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_FLYING]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_POISON]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_GROUND]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_ROCK]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_BUG]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_GHOST]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_STEEL]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_FIRE]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_WATER]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_GRASS]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_ELECTRIC]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_PSYCHIC]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_ICE]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_DRAGON]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_DARK]: ModifierTier.ULTRA,
+  [MoveId.JUDGMENT_FAIRY]: ModifierTier.ULTRA,
 };
 
 /**

@@ -65,5 +65,7 @@
   "releaseItemsChooseTarget": "Choose who gets {{pokemonName}}’s items.",
   "releaseItemsMoved": "The items went to {{pokemonName}}!",
   "releaseItemsOverLimit": "{{amount}} item(s) can’t be moved: the stack is full.\nThey’ll be lost. Release anyway?",
-  "releaseItemsLost": "{{amount}} item(s) couldn’t be moved and were lost."
+  "releaseItemsLost": "{{amount}} item(s) couldn’t be moved and were lost.",
+  "plateActivated": "The power of the {{plateName}}\nfilled {{pokemonName}}!",
+  "plateDeactivated": "The power of the {{plateName}}\nleft {{pokemonName}}."
 }

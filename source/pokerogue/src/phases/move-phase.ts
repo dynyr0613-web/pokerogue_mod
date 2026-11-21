@@ -179,9 +179,11 @@ export class MovePhase extends PokemonPhase {
     user.turnData.acted = true;
 
     // Local fork (2026-11-20): S1 move styles. This move use is in flight in its style until its `MoveEndPhase`; the
-    // attack half of an instant charge keeps the style of its charge
+    // attack half of an instant charge keeps the style of its charge.
+    // Local fork (2026-11-21): by the id of the move actually used, so a converted slot's Z / Max attack (its own id,
+    // not the slot's base move) gets the style too
     if (!this.instantChargeRelease) {
-      startMoveStyleUse(user, this.move.moveId, this.moveStyle);
+      startMoveStyleUse(user, this.move.getMove().id, this.moveStyle);
     }
 
     // Local fork (2026-11-11): the attack half of an instant charge (instantChargeRelease) skips both checks; the charge

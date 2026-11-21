@@ -1321,7 +1321,9 @@ export class GravityTag extends SerializableArenaTag {
     // Remove all flying-related effects from all on-field Pokemon,
     // displaying a message for each one that was airborne prior to move use.
     for (const pokemon of inSpeedOrder(ArenaTagSide.BOTH)) {
-      const wasAirborne = !pokemon.isGrounded(true);
+      // Local fork (2026-11-21): a Sky Plate holder (arceus-plates.ts) is airborne against Ground moves until Gravity
+      // grounds it, so it gets the message as a real Flying type does
+      const wasAirborne = !pokemon.isGroundedAgainstGroundMoves(true);
 
       pokemon.removeTag(BattlerTagType.FLOATING);
       pokemon.removeTag(BattlerTagType.TELEKINESIS);

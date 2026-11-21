@@ -48,8 +48,9 @@ describe("Z/Max moves 2026-11-16: registry", () => {
     expect(MoveId.G_MAX_WILDFIRE).toBe(925);
     expect(MoveId.G_MAX_RAPID_FLOW).toBe(957);
     expect(MoveId.MAX_SWORDS_DANCE).toBe(958);
-    expect(MoveId[MoveId.MAX_SWORDS_DANCE + 1]).toBeUndefined();
-    expect(allMoves.length).toBe(MoveId.MAX_SWORDS_DANCE + 1);
+    // Local fork (2026-11-21): followed by the 17 typed Judgments (custom-judgment-tms-1121.test.ts)
+    expect(MoveId.JUDGMENT_FIGHTING).toBe(MoveId.MAX_SWORDS_DANCE + 1);
+    expect(allMoves.length).toBe(MoveId.JUDGMENT_FAIRY + 1);
     expect(allMoves.every((move, index) => move.id === index)).toBe(true);
   });
 

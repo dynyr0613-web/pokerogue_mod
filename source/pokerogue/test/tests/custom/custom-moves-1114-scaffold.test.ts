@@ -97,16 +97,18 @@ function readJson<T>(path: string): T {
 describe("Custom moves 2026-11-14 scaffold", () => {
   // Local fork (2026-11-16): Z-Moves and Max Moves. The 33 G-Max moves and 다이검무 were appended after Blindside
   // (ids 925-958), so Blindside is no longer the last id; the Z/Max block ends at MAX_SWORDS_DANCE
-  it("appends the four moves right after Nihil Light, followed only by the Z/Max block", () => {
+  it("appends the four moves right after Nihil Light, followed by the Z/Max block and the typed Judgments", () => {
     MOVES.forEach(({ id }, index) => {
       expect(id, MoveId[id]).toBe(MoveId.NIHIL_LIGHT + 1 + index);
     });
     expect(MoveId.G_MAX_WILDFIRE).toBe(MoveId.BLINDSIDE + 1);
-    expect(MoveId[MoveId.MAX_SWORDS_DANCE + 1]).toBeUndefined();
+    // Local fork (2026-11-21): the 17 typed Judgments follow the Z/Max block (custom-judgment-tms-1121.test.ts pins the
+    // end of the enum now)
+    expect(MoveId.JUDGMENT_FIGHTING).toBe(MoveId.MAX_SWORDS_DANCE + 1);
   });
 
   it("registers every move at the index of its id", () => {
-    expect(allMoves.length).toBe(MoveId.MAX_SWORDS_DANCE + 1);
+    expect(allMoves.length).toBe(MoveId.JUDGMENT_FAIRY + 1);
     expect(allMoves.every((move, index) => move.id === index)).toBe(true);
   });
 

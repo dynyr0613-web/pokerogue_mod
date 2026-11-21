@@ -118,7 +118,8 @@
     "FormChangeItemModifierType": {
       "description": "Causes certain Pokémon to change form.",
       "maxMushroomsDescription": "The holder enters the Dynamax state: its form, Ability and passive stay, its max HP rises 1.5x and its moves do not change. A Pokémon that can Gigantamax takes its G-Max form instead. Held with a Mega Stone, it Dynamaxes in its Mega form.",
-      "maxMushroomsLockedDescription": "A Pokémon that can Gigantamax takes its G-Max form while holding them. Other Pokémon can use them after the first Classic clear."
+      "maxMushroomsLockedDescription": "A Pokémon that can Gigantamax takes its G-Max form while holding them. Other Pokémon can use them after the first Classic clear.",
+      "plateDescription": "Held by Arceus, it adds the {{typeName}} type's defensive matchups and powers up {{typeName}}-type moves x{{multiplier}}. Arceus's shown type stays Normal, and several plates can count at once."
     },
     "FusePokemonModifierType": {
       "description": "Combines two Pokémon (transfers Ability, splits base stats and types, shares move pool)."

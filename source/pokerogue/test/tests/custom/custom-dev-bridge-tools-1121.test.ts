@@ -536,7 +536,8 @@ describe("Dev Bridge tools (2026-11-21): on real battles", () => {
       await game.scene.ui.setMode(UiMode.COMMAND, 0);
 
       expect(await openMenu("BALL")).toBe("BALL -> BALL");
-      expect(look()).toMatch(/== BALL ==\n> 0 .+ x\d+ 포획 /);
+      // the cursor row may be any ball: the menu can open on the last ball used (seen at 4 in a full run, 2026-11-21)
+      expect(look()).toMatch(/== BALL ==\n(?: {2}.+\n)*> \d .+ x\d+ 포획 \d+%/);
       await game.scene.ui.setMode(UiMode.COMMAND, 0);
 
       expect(await openMenu("PARTY")).toBe("PARTY -> PARTY");

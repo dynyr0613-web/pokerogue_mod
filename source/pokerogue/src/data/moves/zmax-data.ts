@@ -78,7 +78,7 @@ export const ZMAX_RULES = Object.freeze({
   tenMillionVoltCritStages: 2,
 });
 
-/** `[move, Z power, Max power]` for every damaging move (581 rows) */
+/** `[move, Z power, Max power]` for every damaging move (581 rows, plus the 17 typed Judgments since 2026-11-21) */
 const POWER_ROWS: readonly (readonly [MoveId, number, number])[] = [
   [MoveId.POUND, 100, 90],
   [MoveId.KARATE_CHOP, 100, 75],
@@ -661,6 +661,25 @@ const POWER_ROWS: readonly (readonly [MoveId, number, number])[] = [
   [MoveId.SUBLIMATION, 160, 130],
   [MoveId.ICEBREAKER, 140, 120],
   [MoveId.BLINDSIDE, 140, 120],
+  // Local fork (2026-11-21): the typed Judgments (심판의뭉치(<type>), added by hand after the generated rows): Judgment's
+  // Z 180, Max by the default rule for their type like the other custom moves (130, Fighting / Poison 90)
+  [MoveId.JUDGMENT_FIGHTING, 180, 90],
+  [MoveId.JUDGMENT_FLYING, 180, 130],
+  [MoveId.JUDGMENT_POISON, 180, 90],
+  [MoveId.JUDGMENT_GROUND, 180, 130],
+  [MoveId.JUDGMENT_ROCK, 180, 130],
+  [MoveId.JUDGMENT_BUG, 180, 130],
+  [MoveId.JUDGMENT_GHOST, 180, 130],
+  [MoveId.JUDGMENT_STEEL, 180, 130],
+  [MoveId.JUDGMENT_FIRE, 180, 130],
+  [MoveId.JUDGMENT_WATER, 180, 130],
+  [MoveId.JUDGMENT_GRASS, 180, 130],
+  [MoveId.JUDGMENT_ELECTRIC, 180, 130],
+  [MoveId.JUDGMENT_PSYCHIC, 180, 130],
+  [MoveId.JUDGMENT_ICE, 180, 130],
+  [MoveId.JUDGMENT_DRAGON, 180, 130],
+  [MoveId.JUDGMENT_DARK, 180, 130],
+  [MoveId.JUDGMENT_FAIRY, 180, 130],
 ];
 
 /** Z-Power bonus of every status move (270 rows; `null` = the move has none) */

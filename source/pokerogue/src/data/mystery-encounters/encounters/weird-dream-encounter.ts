@@ -24,6 +24,7 @@ import { normalizeEvs } from "#modifiers/ev-items"; // Local fork (2026-11-12): 
 import type { PokemonHeldItemModifier } from "#modifiers/modifier";
 import { HiddenAbilityRateBoosterModifier, PokemonFormChangeItemModifier } from "#modifiers/modifier";
 import type { PokemonHeldItemModifierType } from "#modifiers/modifier-type";
+import { removeStrayJudgmentTypeMoves } from "#moves/judgment-type-moveset"; // Local fork (2026-11-21): review fix
 import { PokemonMove } from "#moves/pokemon-move";
 import {
   getEncounterText,
@@ -636,6 +637,9 @@ async function postProcessTransformedPokemon(
   const newPokemonGeneratedMoveset = newPokemon.moveset;
 
   newPokemon.moveset = previousPokemon.moveset.slice(0);
+  // Local fork (2026-11-21), review fix: but not an Arceus's typed Judgments (심판의뭉치(<type>), "아르세우스만 배울 수
+  // 있게") unless the new species is Arceus; the egg move and the favored move below fill the freed slots
+  removeStrayJudgmentTypeMoves(newPokemon);
 
   const newEggMoveIndex = await addEggMoveToNewPokemonMoveset(newPokemon, speciesRootForm, forBattle);
 
@@ -662,11 +666,16 @@ function shouldGetOldGateau(pokemon: Pokemon): boolean {
 
 function getTransformedSpecies(
   originalBst: number,
-  bstSearchRange: [number, number],
+  baseBstSearchRange: readonly [number, number],
   hasPokemonBstHigherThan600: boolean,
   hasPokemonBstBetween570And600: boolean,
   alreadyUsedSpecies: PokemonSpecies[],
 ): PokemonSpecies {
+  // Local fork (2026-11-21): widen a copy. The original widened the range it was given, which is the module's
+  // HIGH_/STANDARD_BST_TRANSFORM_BASE_VALUES itself, so one dream with a high-BST Pokémon (fewer than 21 species in
+  // range, e.g. Arceus at 720) loosened the "+90~110 / +40~50" rule for every later dream until the game was reloaded
+  // (found by the full test run: a test with Arceus left the range wide for the next Weird Dream test in its worker)
+  const bstSearchRange: [number, number] = [baseBstSearchRange[0], baseBstSearchRange[1]];
   let newSpecies: PokemonSpecies | undefined;
   while (newSpecies == null) {
     const bstCap = originalBst + bstSearchRange[1];

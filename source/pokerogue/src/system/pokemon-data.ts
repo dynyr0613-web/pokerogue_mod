@@ -12,10 +12,11 @@ import { Nature } from "#enums/nature";
 import { PokeballType } from "#enums/pokeball";
 import type { PokemonMark } from "#enums/pokemon-mark";
 import type { PokemonType } from "#enums/pokemon-type";
-import type { SpeciesId } from "#enums/species-id";
+import { SpeciesId } from "#enums/species-id"; // Local fork (2026-11-21): a value, for Arceus's form below
 import { TrainerSlot } from "#enums/trainer-slot";
 import { EnemyPokemon, Pokemon } from "#field/pokemon";
 import { hasAnyEvs, normalizeEvs } from "#modifiers/ev-items"; // Local fork (2026-11-12): EVs
+import { removeStrayJudgmentTypeMoves } from "#moves/judgment-type-moveset"; // Local fork (2026-11-21): review fix
 import { PokemonMove } from "#moves/pokemon-move";
 import type { Variant } from "#sprites/variant";
 
@@ -191,6 +192,15 @@ export class PokemonData {
     this.fusionGender = source.fusionGender;
     this.fusionLuck = source.fusionLuck ?? (source.fusionShiny ? source.fusionVariant + 1 : 0);
     this.fusionTeraType = (source.fusionTeraType ?? 0) as PokemonType;
+    // Local fork (2026-11-21): Arceus has no type forms any more (arceus-plates.ts; the user: "기존의 타입 체인지는
+    // 없애두고, 표시 타입은 노말 그대로이도록"): one saved in a type form, as the Pokémon or a fusion's head or tail,
+    // loads in its Normal form; its plates stay with it as items
+    if (this.species === SpeciesId.ARCEUS) {
+      this.formIndex = 0;
+    }
+    if (this.fusionSpecies === SpeciesId.ARCEUS) {
+      this.fusionFormIndex = 0;
+    }
 
     this.boss = (source instanceof EnemyPokemon && !!source.bossSegments) || (!this.player && !!source.boss);
     this.bossSegments = source.bossSegments ?? 0;
@@ -252,6 +262,11 @@ export class PokemonData {
         this.summonData.speciesForm.speciesId,
         this.summonDataSpeciesFormIndex,
       );
+    }
+    // Local fork (2026-11-21), review fix: a safety net, a player Pokémon that is not (fused with) Arceus loads without
+    // the typed Judgments (심판의뭉치(<type>), "아르세우스만 배울 수 있게"), whatever path left them on it
+    if (this.player) {
+      removeStrayJudgmentTypeMoves(ret);
     }
     return ret;
   }

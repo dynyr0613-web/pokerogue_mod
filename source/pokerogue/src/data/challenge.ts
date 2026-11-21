@@ -29,6 +29,8 @@ import { UiMode } from "#enums/ui-mode";
 import type { EnemyPokemon, PlayerPokemon, Pokemon } from "#field/pokemon";
 import { Trainer } from "#field/trainer";
 import type { ModifierTypeOption } from "#modifiers/modifier-type";
+// Local fork (2026-11-21), review fix: the typed Judgments stay out of the Moveset Randomizer
+import { isJudgmentTypeMove } from "#moves/judgment-type-moves";
 import { PokemonMove } from "#moves/pokemon-move";
 import { isZMaxOnlyMove } from "#moves/zmax-data"; // Local fork (2026-11-16): Z-Moves and Max Moves
 import type { GameData } from "#system/game-data";
@@ -1346,13 +1348,26 @@ export class MovesetRandomizerChallenge extends Challenge {
       const disallowedMoves = [MoveId.NONE, MoveId.SPLASH, MoveId.HOLD_HANDS, MoveId.STRUGGLE];
       // Local fork (2026-11-16): Z-Moves and Max Moves. The Z / Max / G-Max registry entries are implemented but only
       // exist as converted slots, so the randomizer never deals them
+      // Local fork (2026-11-21), review fix: nor the typed Judgments (심판의뭉치(<type>)), Arceus's own TMs (the user:
+      // "아르세우스만 배울 수 있게"); leaving them out also keeps this list, and so the moves seeded runs in progress
+      // deal, exactly as before they were added
       MovesetRandomizerChallenge._validMoveIds = getEnumValues(MoveId) //
-        .filter(m => !disallowedMoves.includes(m) && !allMoves[m].isUnimplemented && !isZMaxOnlyMove(m));
+        .filter(
+          m =>
+            !disallowedMoves.includes(m)
+            && !allMoves[m].isUnimplemented
+            && !isZMaxOnlyMove(m)
+            && !isJudgmentTypeMove(m),
+        );
     }
     return [...MovesetRandomizerChallenge._validMoveIds];
   }
 
-  private static readonly _globalTmList: MoveId[] = Object.keys(tmPoolTiers).map(m => Number(m));
+  // Local fork (2026-11-21), review fix: without the typed Judgments' TMs, the list from before they were added (the
+  // same TMs in the same order, so seeded shuffles deal the same TMs)
+  private static readonly _globalTmList: MoveId[] = Object.keys(tmPoolTiers)
+    .map(m => Number(m))
+    .filter(m => !isJudgmentTypeMove(m));
   private get globalTmList(): MoveId[] {
     // cloned so that the original list doesn't get mutated by `randSeedShuffle`
     return [...MovesetRandomizerChallenge._globalTmList];
@@ -1478,7 +1493,9 @@ export class MovesetRandomizerChallenge extends Challenge {
   }
 
   public override applyPlayerTMCompatibility(pokemon: PlayerPokemon, tms: Set<MoveId>): boolean {
-    const numTms = tms.size;
+    // Local fork (2026-11-21), review fix: Arceus's typed Judgment TMs not counted, so it gets as many random TMs as
+    // before they were added
+    const numTms = [...tms].filter(tm => !isJudgmentTypeMove(tm)).length;
     tms.clear();
 
     const seedOffset = 500 * pokemon.species.speciesId;
@@ -1493,7 +1510,8 @@ export class MovesetRandomizerChallenge extends Challenge {
   }
 
   public override applyEnemyTMCompatibility(species: PokemonSpecies, tmList: MoveId[]): boolean {
-    const numTms = tmList.length;
+    // Local fork (2026-11-21), review fix: as above, Arceus's typed Judgment TMs not counted
+    const numTms = tmList.filter(tm => !isJudgmentTypeMove(tm)).length;
     tmList.splice(0);
 
     const seedOffset = 500 * species.speciesId;

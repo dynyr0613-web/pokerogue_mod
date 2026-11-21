@@ -231,6 +231,54 @@ function paletteColours(file: Buffer, size: number): (string | null)[] {
   return out;
 }
 
+/**
+ * Whether a non-interlaced PNG (8-bit RGBA, 8-bit RGB with a tRNS colour key, or 1/2/4/8-bit palette) has at least
+ * one fully transparent pixel (Local fork, 2026-11-21)
+ */
+function hasTransparentPixel(file: Buffer): boolean {
+  const chunks = pngChunks(file);
+  const header = chunks.get("IHDR")![0];
+  const [width, height, depth, colourType] = [header.readUInt32BE(0), header.readUInt32BE(4), header[8], header[9]];
+  expect(header[12], "not interlaced").toBe(0);
+  expect([2, 3, 6], "an RGB, palette or RGBA PNG").toContain(colourType);
+  const bitsPerPixel = colourType === 6 ? 32 : colourType === 2 ? 24 : depth;
+  expect(colourType === 3 ? 8 : depth, "8 bits a channel").toBe(8);
+  const stride = Math.ceil((width * bitsPerPixel) / 8);
+  const rows = unfilterRows(
+    inflateSync(Buffer.concat(chunks.get("IDAT")!)),
+    stride,
+    height,
+    Math.max(1, bitsPerPixel / 8),
+  );
+  const alphas = chunks.get("tRNS")?.[0] ?? Buffer.alloc(0);
+  if (colourType === 2 && alphas.length < 6) {
+    return false; // RGB without a colour key: every pixel is opaque
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (colourType === 6) {
+        if (rows[y * stride + x * 4 + 3] === 0) {
+          return true;
+        }
+        continue;
+      }
+      if (colourType === 2) {
+        const p = y * stride + x * 3;
+        if (rows[p] === alphas[1] && rows[p + 1] === alphas[3] && rows[p + 2] === alphas[5]) {
+          return true;
+        }
+        continue;
+      }
+      const bit = x * depth;
+      const index = (rows[y * stride + (bit >> 3)] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1);
+      if (index < alphas.length && alphas[index] === 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Upstream's own exclusive Z animations (there before 2026-11-18; the converter leaves them alone) */
 const UPSTREAM_EXCLUSIVE_Z = [
   MoveId.CATASTROPIKA,
@@ -280,6 +328,23 @@ describe("Z / Max battle animations 2026-11-18", () => {
       for (const [gmax, target] of GMAX_ANIM_ALIASES) {
         expect(existsSync(animPath(target)), `${MoveId[gmax]} -> ${MoveId[target]}`).toBe(true);
         expect(GMAX_ANIM_ALIASES.has(target), MoveId[target]).toBe(false);
+      }
+    });
+
+    // Local fork (2026-11-21): the user: "초월나선연격이 png가 아니라 jpg로 들어있는 모양인데요". Four Essentials sheets
+    // (Corkscrew Crash, Genesis Supernova, Let's Snuggle Forever, Electric) mark their background with a tRNS colour key
+    // on an RGB image; the converter used to drop it, so the sheet came out with an opaque white / green / blue box
+    it("draws every Z / Max sheet on a transparent background (no opaque box around the frames)", () => {
+      const sheets = new Set<string>();
+      for (const id of ZMAX_OWN_ANIM_MOVES) {
+        for (const anim of readAnims(id)) {
+          sheets.add(new AnimConfig(anim).graphic);
+        }
+      }
+      sheets.add("PRAS- Electric (Essentials)");
+      expect(sheets.size).toBeGreaterThan(40);
+      for (const sheet of sheets) {
+        expect(hasTransparentPixel(readFileSync(`assets/images/battle_anims/${sheet}.png`)), sheet).toBe(true);
       }
     });
 

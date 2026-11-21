@@ -17,6 +17,8 @@ import { getEnemyTrainerTierCounts } from "#balance/enemy-trainer-buffs"; // Loc
 import { FORK_UNLOCK, isForkContentUnlocked, isForkFormChangeItemLocked } from "#balance/fork-unlock";
 import { EvolutionItem } from "#balance/pokemon-evolutions";
 import { getTmNumber, tmPoolTiers, ZERO_WEIGHT_TMS } from "#balance/tm-pool-tiers";
+// Local fork (2026-11-21): Arceus's plates add a type (their text and their reward offer)
+import { getArceusPlateType, getOfferableArceusPlates, PLATE_POWER_MULTIPLIER } from "#data/arceus-plates";
 import { getBerryEffectDescription, getBerryName } from "#data/berry";
 import { getDailyEventSeedLuck } from "#data/daily-run";
 import { allMoves, modifierTypes } from "#data/data-lists";
@@ -1558,6 +1560,15 @@ export class FormChangeItemModifierType extends PokemonModifierType implements G
           : "modifierType:ModifierType.FormChangeItemModifierType.maxMushroomsLockedDescription",
       );
     }
+    // Local fork (2026-11-21): a plate adds its type to Arceus and changes no form (arceus-plates.ts; the user:
+    // "플레이트를 지니면 해당 타입의 방어 상성이 적용되도록 ... 데미지 증폭 효과는 넣어둡시다")
+    const plateType = getArceusPlateType(this.formChangeItem);
+    if (plateType != null) {
+      return i18next.t("modifierType:ModifierType.FormChangeItemModifierType.plateDescription", {
+        typeName: i18next.t(getPokemonTypeLocaleKey(plateType)),
+        multiplier: PLATE_POWER_MULTIPLIER,
+      });
+    }
     return i18next.t("modifierType:ModifierType.FormChangeItemModifierType.description");
   }
 
@@ -2013,6 +2024,16 @@ export function getFormChangeItemPool(party: readonly Pokemon[], isRareFormChang
     )
   ) {
     formChangeItemPool.push(FormChangeItem.MAX_MUSHROOMS);
+  }
+
+  // Local fork (2026-11-21): the plates add a type instead of changing Arceus's form (arceus-plates.ts; the user:
+  // "플레이트는 "타입 추가"아이템으로 해두죠"), so no form change above offers them any more: every plate a party member
+  // that is Arceus (or fused with it) does not hold yet, the Iron / Draco / Pixie / Earth / Sky Plates in the rare slot
+  // (로그볼 등급; "몇개 플레이트는 로그 등급으로 올려두고(강철, 드래곤, 페어리, 땅, 비행)"), the rest in the common one
+  for (const plate of getOfferableArceusPlates(party, isRareFormChangeItem)) {
+    if (!formChangeItemPool.includes(plate)) {
+      formChangeItemPool.push(plate);
+    }
   }
 
   return formChangeItemPool;

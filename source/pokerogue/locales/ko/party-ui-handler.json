@@ -65,5 +65,7 @@
   "releaseItemsChooseTarget": "{{pokemonName}}의 도구를 받을\n포켓몬을 선택하세요.",
   "releaseItemsMoved": "{{pokemonName}}에게 도구를 옮겼다!",
   "releaseItemsOverLimit": "도구 {{amount}}개는 상한이 차서 옮길 수 없다.\n놓아주면 사라진다. 그래도 놓아주겠습니까?",
-  "releaseItemsLost": "도구 {{amount}}개는 상한이 차서 옮기지 못하고 사라졌다."
+  "releaseItemsLost": "도구 {{amount}}개는 상한이 차서 옮기지 못하고 사라졌다.",
+  "plateActivated": "{{pokemonName}}에게\n{{plateName}}의 힘이 깃들었다!",
+  "plateDeactivated": "{{pokemonName}}에게서\n{{plateName}}의 힘이 사라졌다."
 }

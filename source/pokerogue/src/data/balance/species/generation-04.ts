@@ -8,7 +8,7 @@ import {
   SpeciesFormChangeWeatherTrigger,
 } from "#data/form-change-triggers";
 import { Gender } from "#data/gender";
-import { SpeciesFormChange, SpeciesFormChangeCondition } from "#data/pokemon-forms";
+import { SpeciesFormChange } from "#data/pokemon-forms";
 import { PokemonForm, PokemonSpecies } from "#data/pokemon-species";
 import { AbilityId } from "#enums/ability-id";
 import { EggTier } from "#enums/egg-type";
@@ -11372,144 +11372,9 @@ export function initGenerationFour(): SpeciesDataMapConfig {
     starter: SpeciesId.ARCEUS,
     starterCost: 9,
     evolutions: [],
-    formChanges: [
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "fighting",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.FIST_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "flying",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.SKY_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "poison",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.TOXIC_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "ground",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.EARTH_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "rock",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.STONE_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "bug",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.INSECT_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "ghost",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.SPOOKY_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "steel",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.IRON_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "fire",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.FLAME_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "water",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.SPLASH_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "grass",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.MEADOW_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "electric",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.ZAP_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "psychic",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.MIND_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "ice",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.ICICLE_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "dragon",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.DRACO_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "dark",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.DREAD_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-      new SpeciesFormChange({
-        speciesId: SpeciesId.ARCEUS,
-        preFormKey: "normal",
-        evoFormKey: "fairy",
-        trigger: new SpeciesFormChangeItemTrigger(FormChangeItem.PIXIE_PLATE),
-        quiet: false,
-        conditions: [new SpeciesFormChangeCondition(p => p.hasAbility(AbilityId.MULTITYPE))],
-      }),
-    ],
+    // Local fork (2026-11-21): no plate form changes any more. The plates add a type instead (arceus-plates.ts; the
+    // user: "기존의 타입 체인지는 없애두고, 표시 타입은 노말 그대로이도록"), so Arceus is always its Normal form; the type
+    // forms above stay for the Pokédex
     eggTier: EggTier.LEGENDARY,
     passives: {
       0: AbilityId.ADAPTABILITY,
@@ -11707,6 +11572,26 @@ export function initGenerationFour(): SpeciesDataMapConfig {
       MoveId.TRAILBLAZE,
       MoveId.CHILLING_WATER,
       MoveId.SUPERCELL_SLAM,
+      // Local fork (2026-11-21): the typed Judgments, TMs of Arceus only (the user: "심판의뭉치는 타입별 기술머신을 따로
+      // 만들어서 파티에 아르세우스가 있을때 드롭되고 아르세우스만 배울 수 있게 해두고"). In the species-wide `tms`, so
+      // every form has them (`getTms`); no other species lists them (judgment-type-moves.ts)
+      MoveId.JUDGMENT_FIGHTING,
+      MoveId.JUDGMENT_FLYING,
+      MoveId.JUDGMENT_POISON,
+      MoveId.JUDGMENT_GROUND,
+      MoveId.JUDGMENT_ROCK,
+      MoveId.JUDGMENT_BUG,
+      MoveId.JUDGMENT_GHOST,
+      MoveId.JUDGMENT_STEEL,
+      MoveId.JUDGMENT_FIRE,
+      MoveId.JUDGMENT_WATER,
+      MoveId.JUDGMENT_GRASS,
+      MoveId.JUDGMENT_ELECTRIC,
+      MoveId.JUDGMENT_PSYCHIC,
+      MoveId.JUDGMENT_ICE,
+      MoveId.JUDGMENT_DRAGON,
+      MoveId.JUDGMENT_DARK,
+      MoveId.JUDGMENT_FAIRY,
     ],
   };
   return generationFourSpeciesData;
