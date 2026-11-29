@@ -73,7 +73,10 @@ export function getMoveTargets(user: Pokemon, move: MoveId | Move, replaceTarget
 
   let set: Pokemon[] = [];
   let multiple = false;
-  const ally: Pokemon | undefined = user.getAlly();
+  // Local fork (2026-11-27): every ally, not one (the Triple Battle challenge; the user: "NO adjacency rules at all:
+  // anyone can target anyone, NEAR_* behaves like non-near, spread moves hit everyone they hit today"). In single and
+  // double battles this is `[getAlly()]` or none, so the targets (and their order: opponents, then allies) are as before.
+  const allies: Pokemon[] = user.getFieldAllies();
   switch (moveTarget) {
     case MoveTarget.USER:
     case MoveTarget.PARTY:
@@ -92,7 +95,7 @@ export function getMoveTargets(user: Pokemon, move: MoveId | Move, replaceTarget
     case MoveTarget.OTHER:
     case MoveTarget.ALL_NEAR_OTHERS:
     case MoveTarget.ALL_OTHERS:
-      set = ally == null ? opponents : opponents.concat([ally]);
+      set = opponents.concat(allies);
       multiple = moveTarget === MoveTarget.ALL_NEAR_OTHERS || moveTarget === MoveTarget.ALL_OTHERS;
       break;
     case MoveTarget.NEAR_ENEMY:
@@ -103,6 +106,7 @@ export function getMoveTargets(user: Pokemon, move: MoveId | Move, replaceTarget
       multiple = moveTarget !== MoveTarget.NEAR_ENEMY;
       break;
     case MoveTarget.RANDOM_NEAR_ENEMY:
+      // Any of the opponents (all three in a triple battle: no adjacency)
       set = [opponents[user.randBattleSeedInt(opponents.length)]];
       break;
     case MoveTarget.ATTACKER:
@@ -110,17 +114,17 @@ export function getMoveTargets(user: Pokemon, move: MoveId | Move, replaceTarget
       return { targets: [BattlerIndex.ATTACKER], multiple: false };
     case MoveTarget.NEAR_ALLY:
     case MoveTarget.ALLY:
-      set = ally == null ? [] : [ally];
+      set = allies;
       break;
     case MoveTarget.USER_OR_NEAR_ALLY:
     case MoveTarget.USER_AND_ALLIES:
     case MoveTarget.USER_SIDE:
-      set = ally == null ? [user] : [user, ally];
+      set = [user, ...allies];
       multiple = moveTarget !== MoveTarget.USER_OR_NEAR_ALLY;
       break;
     case MoveTarget.ALL:
     case MoveTarget.BOTH_SIDES:
-      set = (ally == null ? [user] : [user, ally]).concat(opponents);
+      set = [user, ...allies].concat(opponents);
       multiple = true;
       break;
   }

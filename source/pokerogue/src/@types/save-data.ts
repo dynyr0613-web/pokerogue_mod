@@ -92,6 +92,18 @@ export interface SessionSaveData {
   forkSeenNatures?: Nature[] | undefined;
   /** Local fork: natures whose mint has been offered this run (`BattleScene.forkOfferedMintNatures`) */
   forkOfferedMintNatures?: Nature[] | undefined;
+  /**
+   * Local fork (2026-11-22): the run was saved by the Session Editor (`BattleScene.editedBySessionEditor`,
+   * session-editor-flags.ts); only written when `true`, kept by every later save of the run and gone with it
+   */
+  editedBySessionEditor?: boolean | undefined;
+  /**
+   * Local fork (2026-11-27): the battler index layout the session's battler indexes are in (`BATTLER_INDEX_LAYOUT` in
+   * src/system/battler-index-layout.ts, 2 = six slots: PLAYER 0-2, ENEMY 3-5), written on every save. A session without
+   * it was written before the Triple Battle challenge's renumbering (four slots: ENEMY was 2) and is remapped once on
+   * load (`migrateSessionBattlerIndexLayout`, in `GameData.parseSessionData`). The Session Editor keeps it as it is.
+   */
+  battlerIndexLayout?: number | undefined;
 }
 
 export interface Unlocks {

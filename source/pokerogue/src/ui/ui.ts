@@ -64,6 +64,7 @@ import type { UiHandler } from "#ui/ui-handler";
 import { addWindow } from "#ui/ui-theme";
 import { UnavailableModalUiHandler } from "#ui/unavailable-modal-ui-handler";
 import { executeIf } from "#utils/common";
+import { maskPlayerNames, unmaskPlayerNames } from "#utils/player-name-mask";
 import i18next from "i18next";
 import Phaser from "phaser";
 
@@ -312,26 +313,20 @@ export class UI extends Phaser.GameObjects.Container {
     prompt?: boolean | null,
     promptDelay?: number | null,
   ): void {
-    const pokename: string[] = [];
-    const repname = ["#POKEMON1", "#POKEMON2"];
-    for (let p = 0; p < globalScene.getPlayerField().length; p++) {
-      pokename.push(globalScene.getPlayerField()[p].getNameToRender());
-      text = text.split(pokename[p]).join(repname[p]);
-    }
+    // Local fork (2026-11-27): one placeholder per field slot (three in triples), see player-name-mask.ts
+    const pokename = globalScene.getPlayerField().map(p => p.getNameToRender());
+    text = maskPlayerNames(text, pokename);
     if (prompt && text.indexOf("$") > -1) {
       const messagePages = text.split(/\$/g).map(m => m.trim());
       let showMessageAndCallback = () => callback?.();
       for (let p = messagePages.length - 1; p >= 0; p--) {
         const originalFunc = showMessageAndCallback;
-        messagePages[p] = messagePages[p].split(repname[0]).join(pokename[0]);
-        messagePages[p] = messagePages[p].split(repname[1]).join(pokename[1]);
+        messagePages[p] = unmaskPlayerNames(messagePages[p], pokename);
         showMessageAndCallback = () => this.showText(messagePages[p], null, originalFunc, null, true);
       }
       showMessageAndCallback();
     } else {
-      for (let p = 0; p < globalScene.getPlayerField().length; p++) {
-        text = text.split(repname[p]).join(pokename[p]);
-      }
+      text = unmaskPlayerNames(text, pokename);
       this.getCurrentMessageHandler().showText(text, delay, callback, callbackDelay, prompt, promptDelay);
     }
   }

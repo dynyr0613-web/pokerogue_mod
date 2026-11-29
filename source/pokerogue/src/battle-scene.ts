@@ -34,6 +34,8 @@ import { STARTING_WAVE } from "#balance/misc";
 import { FRIENDSHIP_GAIN_FROM_BATTLE } from "#balance/starters";
 import { getSpecialtyArceusPlate } from "#data/arceus-plates"; // Local fork (2026-11-21): Arceus's plates
 import { initCommonAnims, initMoveAnim, loadCommonAnimAssets, loadMoveAnimAssets } from "#data/battle-anims";
+// Local fork (2026-11-26): the battle format rule (Double / Triple Battle challenges)
+import { decideFieldSize, type FieldSize, savedBattleDouble } from "#data/battle-format";
 import { getDailyMysteryEncounter } from "#data/daily-run";
 import { allMoves, biomeDepths, modifierTypes } from "#data/data-lists";
 import { classicFinalBossDialogue } from "#data/dialogue";
@@ -54,6 +56,7 @@ import { awardProgressRibbons } from "#data/pokemon-marks";
 import type { PokemonSpecies, PokemonSpeciesFilter } from "#data/pokemon-species";
 import { getTypeRgb } from "#data/type";
 import { BattleType } from "#enums/battle-type";
+import { BattlerIndex } from "#enums/battler-index"; // Local fork (2026-11-27): six battler slots
 import { BattlerTagType } from "#enums/battler-tag-type";
 import { BiomeId } from "#enums/biome-id";
 import { FormChangeItem } from "#enums/form-change-item";
@@ -81,6 +84,19 @@ import { VolumeSetting } from "#enums/volume-setting";
 import { NewArenaEvent } from "#events/battle-scene";
 import { Arena, getBiomeHasProps, getBiomeKey } from "#field/arena";
 import { ArenaBase } from "#field/arena-base";
+// Local fork (2026-11-27): the triple battle's wide layout for a big sprite (the zoom and the ground)
+import {
+  applyTripleFieldLayout,
+  clearTripleFieldLayout,
+  fieldZoomFor,
+  isTripleBattleField,
+  legacyFieldZoom,
+  PLAIN_TRIPLE_LAYOUT,
+  resolveTripleLayout,
+  type TripleFieldLayout,
+  tripleFieldTarget,
+  tripleLayoutSpan,
+} from "#field/battle-slot-layout";
 import { DamageNumberHandler } from "#field/damage-number-handler";
 import type { Pokemon } from "#field/pokemon";
 import { EnemyPokemon, PlayerPokemon } from "#field/pokemon";
@@ -171,6 +187,7 @@ import { addTextObject, getTextColor, RAINBOW_TINT } from "#ui/text";
 import { UI } from "#ui/ui";
 import { addUiThemeOverrides, updateWindowType } from "#ui/ui-theme";
 import { playTween } from "#utils/anim-utils";
+import { getChallengeFieldSize } from "#utils/challenge-utils"; // Local fork (2026-11-26)
 import {
   BooleanHolder,
   fixedInt,
@@ -254,6 +271,26 @@ export class BattleScene extends SceneBase {
   public arenaPlayerTransition: ArenaBase;
   public arenaEnemy: ArenaBase;
   public arenaNextEnemy: ArenaBase;
+  /**
+   * Local fork (2026-11-27 night): the triple battle's layout for its giants (plain / P5 / D3, the feet tables' giant
+   * patterns and the G-Max corrections; battle-slot-layout.ts). Only `setFieldScale` (applyTripleFieldLayout) and
+   * `reset` change it; every single and double battle keeps the plain one.
+   */
+  public tripleFieldLayout: TripleFieldLayout = PLAIN_TRIPLE_LAYOUT;
+
+  /**
+   * Local fork (2026-11-27): whether the field is in the D3 layout of a triple battle with an enemy giant (fixed 0.6
+   * zoom, the feet tables, a larger ground; battle-slot-layout.ts)
+   */
+  public get tripleWideField(): boolean {
+    return this.tripleFieldLayout.mode === "d3";
+  }
+
+  /**
+   * Local fork (2026-11-28), review fix: the field zoom tween running now and the field scale it goes to (setFieldScale:
+   * a triple battle reuses it for a second call with the same target instead of starting a shorter one beside it)
+   */
+  private fieldZoomTween: { tween: Phaser.Tweens.Tween; scale: number; done: Promise<void> } | null = null;
 
   private invertFilter: Phaser.Filters.ColorMatrix | null = null;
 
@@ -283,6 +320,13 @@ export class BattleScene extends SceneBase {
    * Flight) runs it again after a reload, and must see the same list to show the same item.
    */
   public forkOfferedMintNaturesAtWaveStart: Set<Nature> | undefined;
+  /**
+   * Local fork (2026-11-22): the run was saved by the Session Editor (session-editor-flags.ts): no achievement unlocks
+   * during it and its end leaves no clear records or unlocks. Read from the session when it is loaded, saved with every
+   * later save of the run ({@linkcode SessionSaveData.editedBySessionEditor}) and cleared only when the run is over
+   * ({@linkcode reset}).
+   */
+  public editedBySessionEditor = false;
   /** If the previous wave was a MysteryEncounter, tracks the object with this variable. Mostly used for visual object cleanup */
   public lastMysteryEncounter?: MysteryEncounter | undefined;
 
@@ -788,13 +832,15 @@ export class BattleScene extends SceneBase {
   // TODO: Add `undefined` to return type
   /**
    * Returns an array of PlayerPokemon of length 1 or 2 depending on if in a double battle or not.
+   * Local fork (2026-11-27): length 3 in a triple battle (the Triple Battle challenge): the first
+   * {@linkcode Battle.getBattlerCount} party members
    * @param active - (Default `false`) Whether to consider only {@linkcode Pokemon.isActive | active} on-field pokemon
    * @returns array of {@linkcode PlayerPokemon}
    */
   public getPlayerField(active = false): PlayerPokemon[] {
     const party = this.getPlayerParty();
     return party
-      .slice(0, Math.min(party.length, this.currentBattle?.double ? 2 : 1))
+      .slice(0, Math.min(party.length, this.currentBattle?.getBattlerCount() ?? 1))
       .filter(p => !active || p.isActive());
   }
 
@@ -815,19 +861,22 @@ export class BattleScene extends SceneBase {
 
   /**
    * Returns an array of EnemyPokemon of length 1 or 2 depending on if in a double battle or not.
+   * Local fork (2026-11-27): length 3 in a triple battle (the Triple Battle challenge)
    * @param active - (Default `false`) Whether to consider only {@linkcode Pokemon.isActive | active} on-field pokemon
    * @returns array of {@linkcode EnemyPokemon}
    */
   public getEnemyField(active = false): EnemyPokemon[] {
     const party = this.getEnemyParty();
     return party
-      .slice(0, Math.min(party.length, this.currentBattle?.double ? 2 : 1))
+      .slice(0, Math.min(party.length, this.currentBattle?.getBattlerCount() ?? 1))
       .filter(p => !active || p.isActive());
   }
 
   /**
    * Returns an array of Pokemon on both sides of the battle - player first, then enemy.
-   * Does not actually check if the pokemon are on the field or not, and always has length 4 regardless of battle type.
+   * Does not actually check if the pokemon are on the field or not, and always has length 6 regardless of battle type
+   * (local fork (2026-11-27): indexed by {@linkcode BattlerIndex}, three slots per side: the player's at 0-2, the
+   * enemy's from `BattlerIndex.ENEMY` = 3; empty slots are `null`).
    * @param activeOnly - Whether to consider only active pokemon (as described by {@linkcode Pokemon#isActive()}); default `false`.
    * If `true`, will also remove all `null` values from the array.
    * @returns An array of {@linkcode Pokemon}, as described above.
@@ -837,11 +886,13 @@ export class BattleScene extends SceneBase {
    * If speed order matters, use {@linkcode inSpeedOrder}.
    */
   public getField(activeOnly = false): Pokemon[] {
-    const ret: Pokemon[] = new Array(4).fill(null);
+    // Local fork (2026-11-27): six battler slots (BattlerIndex renumbered for the Triple Battle challenge); singles and
+    // doubles fill the same slots in the same order as before
+    const ret: Pokemon[] = new Array(BattlerIndex.ENEMY_3 + 1).fill(null);
     const playerField = this.getPlayerField();
     const enemyField = this.getEnemyField();
-    ret.splice(0, playerField.length, ...playerField);
-    ret.splice(2, enemyField.length, ...enemyField);
+    ret.splice(BattlerIndex.PLAYER, playerField.length, ...playerField);
+    ret.splice(BattlerIndex.ENEMY, enemyField.length, ...enemyField);
     return activeOnly ? ret.filter(p => p?.isActive()) : ret;
   }
 
@@ -1248,6 +1299,9 @@ export class BattleScene extends SceneBase {
     this.arenaEnemy.setPosition(-280, 0);
     this.arenaNextEnemy.setPosition(-280, 0);
     this.arenaNextEnemy.setVisible(false);
+    // Local fork (2026-11-27): out of a triple battle's giant layout (its ground back to normal); the zoom itself stays
+    // until the encounter sets it, as before
+    clearTripleFieldLayout();
 
     this.arena.init();
 
@@ -1259,6 +1313,7 @@ export class BattleScene extends SceneBase {
     this.forkSeenNatures = new Set();
     this.forkOfferedMintNatures = new Set();
     this.forkOfferedMintNaturesAtWaveStart = undefined;
+    this.editedBySessionEditor = false;
 
     this.updateGameInfo();
 
@@ -1358,7 +1413,18 @@ export class BattleScene extends SceneBase {
           + JSON.stringify(resolved),
       );
     }
-    resolved.double = this.checkIsDouble(resolved as NewBattleConstructedProps);
+    // Local fork (2026-11-26): the field size (1 / 2 / 3) comes from the shared battle-format rule, the Double / Triple
+    // Battle challenges included; `double` stays "two or more on each side" for every existing check
+    resolved.challengeFieldSize = getChallengeFieldSize(waveIndex, resolved.battleType);
+    resolved.fieldSize = this.checkIsDouble(resolved as NewBattleConstructedProps);
+    resolved.double = resolved.fieldSize >= 2;
+    // Local fork (2026-11-27 evening), D3 QA fix: a wave that is not a triple battle (a Mystery Encounter's 1, a raid's
+    // 2) leaves a triple battle's giant layout (P5 or D3) before anything of it is made, so its Pokémon, intro visuals
+    // and trainer are made on the normal spots and ground at the zoom the field had before the giant layouts (nothing
+    // happens in the plain layout, as in every single and double battle)
+    if (this.tripleFieldLayout.mode !== "plain" && resolved.fieldSize < 3) {
+      this.leaveTripleWideField(this.getField(true).map(p => p.getSpriteScale()));
+    }
 
     const lastBattle: Battle | null = this.currentBattle;
     const maxExpLevel = this.getMaxExpLevel();
@@ -1414,7 +1480,7 @@ export class BattleScene extends SceneBase {
     // TODO: Remove fallback once we stop using `-1` as a default value for session data fields (which wastes space)
     const mysteryEncounterType = sessionMEType === -1 ? undefined : sessionMEType;
 
-    let fixedDouble: boolean;
+    let fixedDouble: boolean | undefined;
     // make sure illegal battle types don't occur due to save data corruption (e.g. from enum shifting)
     if (
       trainerData?.variant === TrainerVariant.DOUBLE
@@ -1432,18 +1498,19 @@ export class BattleScene extends SceneBase {
       fixedDouble = true;
     }
 
-    switch (battleType) {
-      case BattleType.WILD:
-        fixedDouble = fromSession.enemyParty.length > 1;
-        break;
-      case BattleType.TRAINER: {
-        const config = trainerConfigs[trainerData.trainerType];
-        fixedDouble = config.doubleOnly || (config.hasDouble && trainerData.variant === TrainerVariant.DOUBLE);
-        break;
-      }
-      case BattleType.MYSTERY_ENCOUNTER:
-        fixedDouble = false;
-        break;
+    // Local fork (2026-11-26): the saved battle's own double flag, read by the same pure rule the Session Editor uses
+    // (savedBattleDouble, src/data/battle-format.ts); `checkIsDouble` then adds the raid, final-wave, Mystery Encounter
+    // and Double / Triple Battle challenge rules exactly as for a new battle
+    const trainerConfig = battleType === BattleType.TRAINER ? trainerConfigs[trainerData.trainerType] : undefined;
+    const savedDouble = savedBattleDouble({
+      battleType,
+      enemyCount: fromSession.enemyParty.length,
+      trainerDoubleOnly: trainerConfig?.doubleOnly,
+      trainerHasDouble: trainerConfig?.hasDouble,
+      trainerVariant: trainerData?.variant,
+    });
+    if (savedDouble !== undefined) {
+      fixedDouble = savedDouble;
     }
 
     return {
@@ -1570,6 +1637,10 @@ export class BattleScene extends SceneBase {
       || (config.trainerTypeDouble && ![TrainerType.TATE, TrainerType.LIZA].includes(trainerType))
     ) {
       doubleTrainer = false;
+    } else if (getChallengeFieldSize(waveIndex, BattleType.TRAINER) > 1) {
+      // Local fork (2026-11-26): under the Double / Triple Battle challenge a trainer with a pair variant always comes
+      // as the pair, with no draw (challenge runs only); a lone trainer sends out two at once instead
+      doubleTrainer = true;
     } else {
       doubleTrainer = randSeedInt(this.getDoubleBattleChance(waveIndex)) === 0;
     }
@@ -1583,63 +1654,37 @@ export class BattleScene extends SceneBase {
   }
 
   /**
-   * Sub-method of {@linkcode newBattle} that returns whether the new battle is a double battle.
+   * Sub-method of {@linkcode newBattle} that returns the new battle's field size.
+   * Local fork (2026-11-26): the rule lives in `decideFieldSize` (src/data/battle-format.ts), shared with a reloaded
+   * session (`getNewBattleProps` hands it the saved battle's flag) and with the Session Editor; the order and the wild
+   * double-chance draw are those this method always had, with the Double / Triple Battle challenge's request added.
    * @param __namedParameters - Needed for typedoc to function
-   * @returns Whether the battle should be a double battle.
+   * @returns The field size of the battle: 1 single, 2 double, 3 triple (the Triple Battle challenge)
    */
-  private checkIsDouble({ double: forcedDouble, battleType, waveIndex, trainer }: NewBattleConstructedProps): boolean {
+  private checkIsDouble({
+    double: forcedDouble,
+    battleType,
+    waveIndex,
+    trainer,
+    challengeFieldSize = 1,
+  }: NewBattleConstructedProps): FieldSize {
     // TODO: enforce using the proper override depending on whether it's a trainer or a wild battle
     // Local fork (2026-11-17): the raid is always two of the player's Pokémon against the one boss (endless-raid.ts)
-    if (isEndlessRaidWave(this.gameMode, waveIndex) && battleType === BattleType.WILD) {
-      return true;
-    }
-
-    const doubleBattleOverride = this.doCheckDoubleOverride(waveIndex);
-    if (doubleBattleOverride != null) {
-      return doubleBattleOverride;
-    }
-
-    // Edge cases
-    if (
-      this.gameMode.isWaveFinal(waveIndex) // Endless bosses and classic mode finales are never double battles
-      || this.gameMode.isEndlessBoss(waveIndex)
-      || battleType === BattleType.MYSTERY_ENCOUNTER // MEs are never double battles
-    ) {
-      return false;
-    }
-
-    if (forcedDouble != null) {
-      return forcedDouble;
-    }
-
-    // Standard wild battle chance
-    // TODO: Rework the calcs here - this is weird
-    if (battleType === BattleType.WILD) {
-      return randSeedInt(this.getDoubleBattleChance(waveIndex)) === 0;
-    }
-    return trainer?.variant === TrainerVariant.DOUBLE;
-  }
-
-  /**
-   * Check the double battle override for the current wave.
-   * @param waveIndex - The wave number of the newly generated wave
-   * @returns Whether the wave should be forced into being a double battle.
-   * Returns `undefined` if the override is `null`.
-   */
-  private doCheckDoubleOverride(waveIndex: number): boolean | undefined {
-    switch (activeOverrides.FIELD_SIZE_OVERRIDE) {
-      case "double":
-        return true;
-      case "single":
-        return false;
-      case "even-doubles":
-        return waveIndex % 2 === 0;
-      case "odd-doubles":
-        return waveIndex % 2 === 1;
-      default:
-        activeOverrides.FIELD_SIZE_OVERRIDE satisfies null;
-        return;
-    }
+    return decideFieldSize({
+      battleType,
+      waveIndex,
+      challengeFieldSize,
+      isRaidWave: isEndlessRaidWave(this.gameMode, waveIndex),
+      // Endless bosses and classic mode finales are never double battles (unless a challenge asks for it)
+      isFinalWave: this.gameMode.isWaveFinal(waveIndex),
+      isEndlessBoss: this.gameMode.isEndlessBoss(waveIndex),
+      override: activeOverrides.FIELD_SIZE_OVERRIDE,
+      forcedDouble,
+      trainerVariant: trainer?.variant,
+      // Standard wild battle chance
+      // TODO: Rework the calcs here - this is weird
+      rollWildDouble: () => randSeedInt(this.getDoubleBattleChance(waveIndex)) === 0,
+    });
   }
 
   // TODO: Split this up and move it to a "post battle phase"
@@ -1661,7 +1706,8 @@ export class BattleScene extends SceneBase {
     }
 
     // use the old value of `double` to ensure both combatants are handled properly when going from double to single battles
-    const playerField = this.getPlayerParty().slice(0, 1 + Number(lastBattle.double));
+    // Local fork (2026-11-27): the old battle's whole field (three in a triple battle)
+    const playerField = this.getPlayerParty().slice(0, lastBattle.getBattlerCount());
     if (resetArenaState) {
       // Remove the tag so that Tatsugiri is ejected, and will be recalled correctly
       for (const pokemon of playerField) {
@@ -1799,27 +1845,94 @@ export class BattleScene extends SceneBase {
     }
   }
 
-  updateFieldScale(): Promise<void> {
+  /**
+   * @param paceWithGame - Local fork (2026-11-28): a triple battle's layout and zoom change at the game speed's pace
+   *   (SummonPhase picking the layout as a foe's ball is thrown, so the change ends before the ball, also at 2x-5x)
+   */
+  updateFieldScale(paceWithGame = false): Promise<void> {
     return new Promise(resolve => {
-      const fieldScale =
-        Math.floor(
-          Math.pow(
-            1
-              / this.getField(true)
-                .map(p => p.getSpriteScale())
-                .reduce((highestScale: number, scale: number) => (highestScale = Math.max(scale, highestScale)), 0),
-            0.7,
-          ) * 40,
-        ) / 40;
-      this.setFieldScale(fieldScale).then(() => resolve());
+      // Local fork (2026-11-27): the old formula (fieldZoomFor), except a triple battle with a giant (G-Max / Dynamax /
+      // alpha giant): only on the player's side P5 (no zoom, the player's side drawn 0.75x), on the enemy's D3 (the
+      // fixed 0.6 zoom), each with its feet tables by where the giants stand (the user's decisions of 11-27; plain
+      // triples, single and double battles keep the old zoom). The draw order no longer depends on the size (strictly
+      // by slot), so nothing is re-sorted here.
+      // 11-28 review fix: a triple battle picks both from the field slots' Pokémon less the ones gone from the field
+      // (tripleLayoutField: a fled or recalled giant no longer keeps or turns on a giant layout)
+      if ((this.currentBattle?.getBattlerCount() ?? 1) >= 3) {
+        const { layout, zoom } = tripleFieldTarget();
+        (paceWithGame ? this.setFieldScale(zoom, false, layout, true) : this.setFieldScale(zoom, false, layout)).then(
+          () => resolve(),
+        );
+        return;
+      }
+      const field = this.getField(true);
+      const zoom = fieldZoomFor(field.map(p => p.getSpriteScale()));
+      this.setFieldScale(zoom, false, PLAIN_TRIPLE_LAYOUT).then(() => resolve());
     });
   }
 
-  setFieldScale(scale: number, instant = false): Promise<void> {
+  /**
+   * Local fork (2026-11-27 evening), D3 QA fix: leaves a triple battle's giant layout (P5 or D3) for a wave that is not
+   * a triple battle (`newBattle`: the zoom the old formula gives the field's sprites, a big sprite's 0.75 / 0.7, as it
+   * was before the giant layouts existed) or a field the recall emptied (PartyReorderSwitchPhase: no sprites, 1, the
+   * plain triple's zoom, so the next trainer speaks on the normal ground at its normal size). Nothing happens in the
+   * plain layout.
+   * @param spriteScales - The sprite scales of the field Pokémon the zoom is for (none after a recall)
+   */
+  leaveTripleWideField(spriteScales: readonly number[]): Promise<void> {
+    if (this.tripleFieldLayout.mode === "plain") {
+      return Promise.resolve();
+    }
+    return this.setFieldScale(legacyFieldZoom(spriteScales), false);
+  }
+
+  /**
+   * @param scale - The field zoom
+   * @param instant - Whether to skip the tween
+   * @param layout - Local fork (2026-11-27): the triple battle's layout that goes with this zoom (only
+   *   `updateFieldScale` asks for a giant layout; every other zoom takes the plain one). Its spots, sizes and ground
+   *   change in the same tween as the zoom; a layout change with no zoom change (P5 in and out, a giant pattern) takes
+   *   at least 400 ms. Single and double battles: exactly the zoom tween they had.
+   * @param paceWithGame - Local fork (2026-11-28): the duration scaled by the game speed like other tweens, not fixed
+   *   (only a triple battle's foe summon asks for it, updateFieldScale)
+   */
+  setFieldScale(
+    scale: number,
+    instant = false,
+    layout: TripleFieldLayout = PLAIN_TRIPLE_LAYOUT,
+    paceWithGame = false,
+  ): Promise<void> {
     return new Promise(resolve => {
+      const fromZoom = this.field.scale / 6;
+      const toZoom = scale;
       scale *= 6;
+      // Local fork (2026-11-27): one duration for the zoom and the layout (spots, the player's P5 size, ground), which
+      // move in step with it (same ease, in straight lines on screen); with no layout change (every single and double
+      // battle, a plain triple) this is the zoom tween's own duration, as before
+      const span = tripleLayoutSpan(
+        this.tripleFieldLayout,
+        resolveTripleLayout(layout),
+        fromZoom,
+        toZoom,
+        Math.abs(this.field.scale - scale),
+      );
+      let duration = instant ? 0 : fixedInt(span * 200);
+      if (paceWithGame && !instant) {
+        duration = span * 200;
+      }
+      const layoutDone = applyTripleFieldLayout(layout, duration, fromZoom, toZoom);
+      const done = () => (layoutDone ? layoutDone.then(() => resolve()) : resolve());
       if (this.field.scale === scale) {
-        return resolve();
+        return done();
+      }
+      // Local fork (2026-11-28), review fix: a triple battle's second call for the same zoom while the first one's tween
+      // runs (SummonPhase asks twice in a row) waits for that tween: a second, shorter tween to the same zoom (the layout
+      // already changed, so only the zoom's own span) took the zoom there early and the first one pulled it back, while
+      // the layout's sizes and spots kept the first one's pace. Single and double battles as before.
+      const running = this.fieldZoomTween;
+      if (isTripleBattleField() && running?.scale === scale && running.tween.isPlaying()) {
+        running.done.then(() => done());
+        return;
       }
 
       const defaultWidth = this.arenaBg.width * 6;
@@ -1827,15 +1940,29 @@ export class BattleScene extends SceneBase {
       const scaledWidth = this.arenaBg.width * scale;
       const scaledHeight = 132 * scale;
 
-      this.tweens.add({
+      let finished: () => void = () => {};
+      const tween = this.tweens.add({
         targets: this.field,
         scale,
         x: (defaultWidth - scaledWidth) / 2,
         y: defaultHeight - scaledHeight,
-        duration: instant ? 0 : fixedInt(Math.abs(this.field.scale - scale) * 200),
+        duration,
         ease: "Sine.easeInOut",
-        onComplete: () => resolve(),
+        onComplete: () => {
+          finished();
+          done();
+        },
       });
+      // Local fork (2026-11-28): the tween a triple battle's next call for the same zoom waits for (above)
+      if (isTripleBattleField() && tween != null) {
+        const zoomTween = { tween, scale, done: new Promise<void>(r => (finished = r)) };
+        this.fieldZoomTween = zoomTween;
+        zoomTween.done.then(() => {
+          if (this.fieldZoomTween === zoomTween) {
+            this.fieldZoomTween = null;
+          }
+        });
+      }
     });
   }
 
@@ -3350,6 +3477,11 @@ export class BattleScene extends SceneBase {
   }
 
   validateAchv<T extends Achv>(achv: T, args?: Parameters<T["validate"]>[0]): boolean {
+    // Local fork (2026-11-22): no achievement unlocks during a run the Session Editor saved, nor its voucher
+    // (session-editor-flags.ts; the user chose "업적"). Its Pokémon the editor made or changed exist only in such a run.
+    if (this.editedBySessionEditor) {
+      return false;
+    }
     if (
       (!Object.hasOwn(this.gameData.achvUnlocks, achv.id) || activeOverrides.ACHIEVEMENTS_REUNLOCK_OVERRIDE)
       && achv.validate(args)
@@ -3605,11 +3737,21 @@ export class BattleScene extends SceneBase {
       finalBossMBH.setTransferrableFalse();
       this.addEnemyModifier(finalBossMBH, false, true);
       pokemon.generateAndPopulateMoveset(false, 1);
-      this.setFieldScale(0.75);
+      // Local fork (2026-11-28), review fix: a triple battle in a giant layout (P5 / D3) leaves the zoom to the form
+      // change's updateFieldScale: this plain 0.75 dropped the layout for a moment (the player's feet bunched at the
+      // plain spots, then spread to D3's after the form change). Single and double battles and a plain triple as before.
+      if (this.tripleFieldLayout.mode === "plain") {
+        this.setFieldScale(0.75);
+      }
       this.triggerPokemonFormChange(pokemon, SpeciesFormChangeManualTrigger, false);
+      // Local fork (2026-11-26): under the Double / Triple Battle challenge phase 1 is already double (the user: "최종
+      // 보스: 1페이즈부터 2대1·3대1"), so the player's field needs no second Pokémon here: a slot fainted this same turn
+      // is filled by its own SwitchPhase (FaintPhase), and summoning here as well brought the chosen Pokémon out twice
+      // (or sent the one already on the field out again after the position toggle swapped the party)
+      const wasDouble = this.currentBattle.double;
       this.currentBattle.double = true;
       const availablePartyMembers = this.getPlayerParty().filter(p => p.isAllowedInBattle());
-      if (availablePartyMembers.length > 1) {
+      if (!wasDouble && availablePartyMembers.length > 1) {
         this.phaseManager.pushNew("ToggleDoublePositionPhase", true);
         if (!availablePartyMembers[1].isOnField()) {
           this.phaseManager.pushNew("SummonPhase", 1);

@@ -7,14 +7,17 @@
 
 import {
   clean,
+  fieldSizeLabel,
   formatLook,
   formatOptions,
   formatStages,
   type LookPokemon,
+  type LookSlot,
   type LookView,
   type LookWindow,
   nameOf,
 } from "#app/dev-bridge/bridge-pure";
+import { isStatsKeyHeld } from "#app/dev-bridge/bridge-setup";
 import { globalScene } from "#app/global-scene";
 import { settings } from "#app/global-settings-manager";
 import { getPokeballName } from "#data/pokeball";
@@ -26,6 +29,7 @@ import { BattleType } from "#enums/battle-type";
 import { BattlerIndex } from "#enums/battler-index";
 import { BattlerTagType } from "#enums/battler-tag-type";
 import { BiomeId } from "#enums/biome-id";
+import { FieldPosition } from "#enums/field-position";
 import { GameModes } from "#enums/game-modes";
 import { ModifierTier } from "#enums/modifier-tier";
 import { MoveCategory } from "#enums/move-category";
@@ -44,6 +48,7 @@ import { getEncounterText } from "#mystery-encounters/encounter-dialogue-utils";
 import { getEggListPageCount } from "#ui/egg-list-ui-handler";
 import { getBiomeName } from "#utils/common";
 import { getPokemonTypeLocaleKey } from "#utils/i18n";
+import { fieldIndexOf, isPlayerBattlerIndex } from "#utils/pokemon-utils";
 import i18next from "i18next";
 
 // #region messages
@@ -231,16 +236,71 @@ export function lookPokemon(p: Pokemon, slot: string, withMoves = false): LookPo
   };
 }
 
+/**
+ * Local fork (2026-11-27): the six field slots of a double or triple battle (none in a single battle): battler index,
+ * field index, Pokémon, its `FieldPosition`, where its sprite stands, HP and where its info box is, read from the
+ * objects (for the triple screen work: slot coordinates, info strips)
+ */
+export function lookSlots(): LookSlot[] {
+  const battle = globalScene.currentBattle;
+  if (!battle || fieldSizeOf(battle) < 2) {
+    return [];
+  }
+  return globalScene.getField().map((p, i) => {
+    const fieldIndex = fieldIndexOf(i);
+    const label = `${isPlayerBattlerIndex(i) ? "P" : "E"}${fieldIndex + 1}`;
+    if (!p) {
+      return { battlerIndex: i, label, fieldIndex };
+    }
+    const info: any = (p as any).battleInfo;
+    let box: string | undefined;
+    if (info) {
+      // fieldUI sits at the screen's bottom edge, so a box's y on screen is its y + 180. A triple battle's strip (and
+      // its opened box) keeps the container's x where the double battle's box is and moves its parts by `stripDx`
+      const tripleSlot = info.getTripleSlot?.();
+      const kind = tripleSlot == null ? "box" : info.isTripleStripExpanded?.() ? "opened" : "strip";
+      const x = info.x + (tripleSlot == null ? 0 : (info.stripDx ?? 0));
+      box = info.visible === false ? `${kind} hidden` : `${kind} ${Math.round(x)},${Math.round(info.y + 180)}`;
+    }
+    let state: string | undefined;
+    if (p.isFainted()) {
+      state = "기절";
+    } else if (!p.isOnField()) {
+      state = "off field";
+    }
+    return {
+      battlerIndex: i,
+      label,
+      fieldIndex,
+      name: (p as any).getNameToRender?.() ?? p.name,
+      position: FieldPosition[p.fieldPosition] ?? String(p.fieldPosition),
+      x: Math.round(p.x),
+      y: Math.round(p.y),
+      hp: p.hp,
+      maxHp: p.getMaxHp(),
+      ...(state ? { state } : {}),
+      ...(box ? { box } : {}),
+    };
+  });
+}
+
 // #endregion Pokémon
 
 // #region header and arena
+
+/** Local fork (2026-11-27): how many Pokémon stand on each side (1 single, 2 double, 3 triple) */
+function fieldSizeOf(battle: { fieldSize?: number; double: boolean }): number {
+  return battle.fieldSize ?? (battle.double ? 2 : 1);
+}
 
 function battleKind(): string | null {
   const battle = globalScene.currentBattle;
   if (!battle) {
     return null;
   }
-  const size = battle.double ? "더블" : "싱글";
+  // Local fork (2026-11-27): 트리플 too (the Triple Battle challenge)
+  const fieldSize = fieldSizeOf(battle);
+  const size = fieldSizeLabel(fieldSize);
   switch (battle.battleType) {
     case BattleType.WILD:
       return `야생 ${size}`;
@@ -248,7 +308,8 @@ function battleKind(): string | null {
       return `트레이너 ${size}${battle.trainer ? ` ${battle.trainer.getName()}` : ""}`;
     case BattleType.MYSTERY_ENCOUNTER: {
       const type = battle.mysteryEncounter?.encounterType ?? battle.mysteryEncounterType;
-      return `이벤트 ${type == null ? "?" : (MysteryEncounterType[type] ?? type)}`;
+      // Local fork (2026-11-27): an encounter's battle takes the challenge's field size when it begins
+      return `이벤트 ${type == null ? "?" : (MysteryEncounterType[type] ?? type)}${fieldSize >= 2 ? ` ${size}` : ""}`;
     }
     default:
       return nameOf(BattleType, battle.battleType);
@@ -283,6 +344,10 @@ function header(): string[] {
   }
   if (!settings.display.enableMoveAnimations) {
     flags.push("anims off");
+  }
+  // Local fork (2026-11-27): the bridge holds the stats key (`stats(true)`), so the info boxes show their stats layout
+  if (isStatsKeyHeld()) {
+    flags.push("stats key held");
   }
   if (flags.length > 0) {
     out.push(flags.join(" "));
@@ -341,6 +406,19 @@ function messageWindow(): LookWindow {
   return { title: "MESSAGE", lines: [`"${text}" ${state}`.trim()] };
 }
 
+/**
+ * Local fork (2026-11-27): " P3", the field slot whose command is being chosen, in triple battles ("" in single and
+ * double battles, as before: the baseline shots of the triple screen work wait for "== COMMAND ==" there)
+ */
+function commandSlotSuffix(): string {
+  const battle = globalScene.currentBattle;
+  const phase: any = globalScene.phaseManager.getCurrentPhase();
+  if (!battle || fieldSizeOf(battle) < 3 || !phase?.is?.("CommandPhase")) {
+    return "";
+  }
+  return ` P${phase.getFieldIndex() + 1}`;
+}
+
 function commandWindow(h: any): LookWindow {
   const labels = childTexts(h.commandsContainer);
   if (h.teraButton?.visible) {
@@ -348,7 +426,7 @@ function commandWindow(h: any): LookWindow {
   }
   const lines = formatOptions(labels, h.getCursor());
   const msg = messageBoxText();
-  return { title: "COMMAND", lines: msg ? [`msg: ${msg}`, ...lines] : lines };
+  return { title: `COMMAND${commandSlotSuffix()}`, lines: msg ? [`msg: ${msg}`, ...lines] : lines };
 }
 
 function fightWindow(h: any): LookWindow {
@@ -384,7 +462,12 @@ function fightWindow(h: any): LookWindow {
   if (typeof desc === "string" && desc.trim()) {
     lines.push(`desc: ${clean(desc)}`);
   }
-  return { title: "FIGHT", lines };
+  // Local fork (2026-11-27): move window styles. Which look ("기술 창") draws the menu, when it is not the 1.2.0 one
+  // ("style: table"; nothing for 클래식, as in 1.2.0)
+  if (typeof h.styleId === "string" && h.styleId !== "classic") {
+    lines.push(`style: ${h.styleId}`);
+  }
+  return { title: `FIGHT${commandSlotSuffix()}`, lines };
 }
 
 /** What an option window is for, when the bridge can tell */
@@ -484,7 +567,13 @@ function partyWindow(h: any): LookWindow {
   if (msg) {
     lines.unshift(`msg: ${msg}`);
   }
-  return { title: `PARTY (${nameOf(PartyUiMode, h.partyUiMode)})`, lines };
+  // Local fork (2026-11-27): the field slot the screen was opened for, in triple battles (doubles as before)
+  const battle = globalScene.currentBattle;
+  const forSlot =
+    battle && fieldSizeOf(battle) >= 3 && typeof h.fieldIndex === "number" && h.fieldIndex >= 0
+      ? `, for P${h.fieldIndex + 1}`
+      : "";
+  return { title: `PARTY (${nameOf(PartyUiMode, h.partyUiMode)}${forSlot})`, lines };
 }
 
 function rewardLabel(option: any): string {
@@ -750,6 +839,8 @@ export function buildLookView(options: LookOptions = {}): LookView {
       });
     }
   }
+  // Local fork (2026-11-27): the field slots in double and triple battles
+  const slots = attempt("slots", lookSlots, []);
   const arena = attempt("arena", arenaLines, []);
   const windows = attempt("window", () => activeWindows(notes), []);
   // Without the messages they still count as seen (the CLI's `keys` has printed them from the log)
@@ -758,6 +849,7 @@ export function buildLookView(options: LookOptions = {}): LookView {
   return {
     header: head,
     field,
+    ...(slots.length > 0 ? { slots } : {}),
     ...(bench.length > 0 ? { bench } : {}),
     ...(arena.length > 0 ? { arena } : {}),
     windows,

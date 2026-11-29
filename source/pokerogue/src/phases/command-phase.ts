@@ -3,7 +3,7 @@ import { globalScene } from "#app/global-scene";
 import { settings } from "#app/global-settings-manager";
 import { getPokemonNameWithAffix } from "#app/messages";
 import { TrappedTag } from "#data/battler-tags";
-import { getBallFieldBlockKey, getBossBallBlockKey } from "#data/capture-chance"; // Local fork (2026-11-20)
+import { getBallFieldBlockKey, getBossBallBlockKey, getMultiBallBlockKey } from "#data/capture-chance"; // Local fork (2026-11-20)
 import { allAbilities } from "#data/data-lists";
 import { AbilityId } from "#enums/ability-id";
 import { ArenaTagSide } from "#enums/arena-tag-side";
@@ -85,10 +85,11 @@ export class CommandPhase extends FieldPhase {
       return;
     }
 
-    const allyCommand = globalScene.currentBattle.turnCommands[this.fieldIndex - 1];
-    if (allyCommand?.command === Command.BALL || allyCommand?.command === Command.RUN) {
+    // Local fork (2026-11-27): any earlier slot (two in a triple battle) that threw a ball or ran ends the choosing
+    const allyCommand = globalScene.currentBattle.getEarlierPlayerBallOrRun(this.fieldIndex);
+    if (allyCommand != null) {
       globalScene.currentBattle.turnCommands[this.fieldIndex] = {
-        command: allyCommand?.command,
+        command: allyCommand,
         skip: true,
       };
     }
@@ -100,10 +101,8 @@ export class CommandPhase extends FieldPhase {
    */
   private checkCommander(): void {
     // If the Pokemon has applied Commander's effects to its ally, skip this command
-    if (
-      globalScene.currentBattle?.double
-      && this.getPokemon().getAlly()?.getTag(BattlerTagType.COMMANDED)?.getSourcePokemon() === this.getPokemon()
-    ) {
+    // Local fork (2026-11-27): a Dondozo in any ally slot (`Pokemon.isCommanding`)
+    if (globalScene.currentBattle?.double && this.getPokemon().isCommanding()) {
       globalScene.currentBattle.turnCommands[this.fieldIndex] = {
         command: Command.FIGHT,
         move: { move: MoveId.NONE, targets: [], useMode: MoveUseMode.NORMAL },
@@ -123,20 +122,8 @@ export class CommandPhase extends FieldPhase {
       return;
     }
 
-    let entriesToDelete = 0;
-    const moveset = playerPokemon.getMoveset();
-    for (const queuedMove of moveQueue) {
-      const movesetQueuedMove = moveset.find(m => m.moveId === queuedMove.move);
-      if (
-        queuedMove.move !== MoveId.NONE
-        && !isVirtual(queuedMove.useMode)
-        && !(movesetQueuedMove?.isUsable(playerPokemon, isIgnorePP(queuedMove.useMode), true)?.[0] ?? false)
-      ) {
-        entriesToDelete++;
-      } else {
-        break;
-      }
-    }
+    // Local fork (2026-11-27): counted by countUnusableQueuedMoves (shared with isCommandAutomatic), the same rule
+    const entriesToDelete = countUnusableQueuedMoves(playerPokemon);
     if (entriesToDelete) {
       moveQueue.splice(0, entriesToDelete);
     }
@@ -415,7 +402,8 @@ export class CommandPhase extends FieldPhase {
     }
 
     if (targets.length > 1) {
-      this.queueShowText("battle:noPokeballMulti");
+      // Local fork (2026-11-28): three or more foes (a Triple Battle) have their own message, two keep theirs
+      this.queueShowText(getMultiBallBlockKey(targets.length) ?? "battle:noPokeballMulti");
       return false;
     }
 
@@ -434,9 +422,8 @@ export class CommandPhase extends FieldPhase {
         cursor,
       };
       globalScene.currentBattle.turnCommands[this.fieldIndex]!.targets = targets;
-      if (this.fieldIndex) {
-        globalScene.currentBattle.turnCommands[this.fieldIndex - 1]!.skip = true;
-      }
+      // Local fork (2026-11-27): every earlier slot (two in a triple battle)
+      globalScene.currentBattle.skipPlayerCommandsBefore(this.fieldIndex);
       return true;
     }
 
@@ -573,8 +560,9 @@ export class CommandPhase extends FieldPhase {
         : {
             command: Command.RUN,
           };
-      if (!this.isSwitch && this.fieldIndex) {
-        currentBattle.turnCommands[this.fieldIndex - 1]!.skip = true;
+      // Local fork (2026-11-27): every earlier slot (two in a triple battle)
+      if (!this.isSwitch) {
+        currentBattle.skipPlayerCommandsBefore(this.fieldIndex);
       }
       return true;
     }
@@ -717,11 +705,48 @@ export class CommandPhase extends FieldPhase {
   }
 
   cancel() {
-    if (this.fieldIndex) {
-      globalScene.phaseManager.unshiftNew("CommandPhase", 0);
-      globalScene.phaseManager.unshiftNew("CommandPhase", 1);
+    // Local fork (2026-11-27): back to the previous slot that is on the field (in a triple battle the third slot goes
+    // back to the second, or to the first when the second is empty); a double battle still goes from 1 back to 0
+    const previousIndex = this.getPreviousCommandIndex();
+    if (previousIndex != null) {
+      globalScene.phaseManager.unshiftNew("CommandPhase", previousIndex);
+      // Local fork (2026-11-27), review fix: a slot passed over in a triple battle (its command set automatically) runs
+      // its CommandPhase again in between, so it reacts to the earlier slot's new choice (a ball or a run) as it does
+      // on the way forward; nothing in a double battle (no slot in between)
+      const field = globalScene.getPlayerField();
+      for (let i = previousIndex + 1; i < this.fieldIndex; i++) {
+        if (field[i]?.isActive(true)) {
+          globalScene.phaseManager.unshiftNew("CommandPhase", i);
+        }
+      }
+      globalScene.phaseManager.unshiftNew("CommandPhase", this.fieldIndex);
       this.end();
     }
+  }
+
+  /**
+   * Local fork (2026-11-27): the field index {@linkcode cancel} goes back to: the nearest earlier slot whose Pokémon is
+   * on the field and chooses its own command (slot 0 in a double battle, as before), `undefined` for the first slot or
+   * when none is. Review fix: in a triple battle a slot whose command is set without the player (a locked move such as
+   * Outrage, a recharge or the second turn of a charging move, a Tatsugiri inside a Dondozo; see
+   * {@linkcode isCommandAutomatic}) is passed over, else going back from the third slot only reached that slot, which
+   * ended at once and came back to the third, so the first slot's choice could not be changed.
+   */
+  private getPreviousCommandIndex(): number | undefined {
+    if (!this.fieldIndex) {
+      return;
+    }
+    if (globalScene.currentBattle.getBattlerCount() <= 2) {
+      return 0;
+    }
+    const field = globalScene.getPlayerField();
+    for (let i = this.fieldIndex - 1; i >= 0; i--) {
+      const pokemon = field[i];
+      if (pokemon?.isActive(true) && !isCommandAutomatic(pokemon)) {
+        return i;
+      }
+    }
+    return;
   }
 
   getFieldIndex(): number {
@@ -735,4 +760,48 @@ export class CommandPhase extends FieldPhase {
   end() {
     globalScene.ui.setMode(UiMode.MESSAGE).then(() => super.end());
   }
+}
+
+/**
+ * Local fork (2026-11-27): how many entries at the front of a Pokémon's move queue are unusable (the entries
+ * `CommandPhase.clearUnusableMoves` drops): moves that are not `NONE`, not virtual, and not usable from the moveset
+ * @param pokemon - The player Pokémon whose move queue is read (not changed)
+ */
+function countUnusableQueuedMoves(pokemon: PlayerPokemon): number {
+  let count = 0;
+  const moveset = pokemon.getMoveset();
+  for (const queuedMove of pokemon.getMoveQueue()) {
+    const movesetQueuedMove = moveset.find(m => m.moveId === queuedMove.move);
+    if (
+      queuedMove.move !== MoveId.NONE
+      && !isVirtual(queuedMove.useMode)
+      && !(movesetQueuedMove?.isUsable(pokemon, isIgnorePP(queuedMove.useMode), true)?.[0] ?? false)
+    ) {
+      count++;
+    } else {
+      break;
+    }
+  }
+  return count;
+}
+
+/**
+ * Local fork (2026-11-27), review fix: whether a player Pokémon's CommandPhase sets its command without the player
+ * choosing, as `CommandPhase.start` does: a Tatsugiri inside a Dondozo (Commander), or a usable move waiting in its
+ * move queue (a locked move such as Outrage, a recharge, the second turn of a charging move); a queued move missing
+ * from the moveset opens the command menu, so that one is chosen. Read only: the queue is not changed.
+ * @param pokemon - A player Pokémon on the field
+ */
+function isCommandAutomatic(pokemon: PlayerPokemon): boolean {
+  if (globalScene.currentBattle?.double && pokemon.isCommanding()) {
+    return true;
+  }
+  const queuedMove = pokemon.getMoveQueue()[countUnusableQueuedMoves(pokemon)];
+  if (queuedMove == null) {
+    return false;
+  }
+  if (queuedMove.move === MoveId.NONE || isVirtual(queuedMove.useMode)) {
+    return true;
+  }
+  return pokemon.getMoveset().some(m => m.moveId === queuedMove.move);
 }

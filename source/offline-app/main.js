@@ -3,7 +3,7 @@
 // outside network request is blocked, so it runs fully offline and never talks to any server.
 "use strict";
 
-const { app, BrowserWindow, protocol, session, shell, Menu } = require("electron");
+const { app, BrowserWindow, protocol, session, shell, Menu, dialog } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -12,7 +12,58 @@ const HOST = "pokerogue";
 const START_URL = `${SCHEME}://${HOST}/index.html`;
 // 2026-11-14: the edition name the user gave the distributed build (the window title). The product name
 // ("PokeRogue Offline") stays, so the exe name and the save folder %APPDATA%\PokeRogue Offline do not change.
-const WINDOW_TITLE = "포켓로그 - 도주런 없는 엔드리스 에디션";
+// 2026-11-27 (2.0.0): renamed from "포켓로그 - 도주런 없는 엔드리스 에디션" to "포켓로그:오버클럭" (the user: "C+D에 2.0.0
+// 포켓로그:오버클럭"; the same name as EDITION_NAME in pokerogue/src/constants/edition-version.ts). While 2.0.x is out
+// the old name follows as a subtitle in the window title, so players of 1.x still recognise the game.
+const EDITION_NAME = "포켓로그:오버클럭";
+const WINDOW_TITLE = `${EDITION_NAME} (구 도주런 엔드리스)`;
+
+/*
+ * Local fork (2026-11-22): the session editor (the user: "포켓로그와는 또 다른 앱, prsv파일을 읽고 해석이 가능하며, 현재
+ * 세션 에디팅이 쉽게 가능하다"; decided: a second window of this app, `PokeRogue Offline.exe --editor` and F9 in the
+ * game, slots edited directly, the game window locked while the editor is open, personal only at first).
+ * The page is app://pokerogue/editor.html, a second page of the fork's dist build (same origin, so it reads the same
+ * localStorage saves and the same images/). Everything here does nothing when the game folder has no editor.html:
+ * the public edition zip leaves the editor's files out (make_edition_zip.py, make_update_zip.py), so there F9 and
+ * --editor are no-ops and only the game opens.
+ * The lock: the game saves the run at every wave start and never listens to storage events, so a game page left
+ * running would overwrite the editor's changes. While the editor window is open the game window shows a small
+ * "편집 중" page instead (a data: URL, no game code, no storage); when the editor closes, the game is loaded again from
+ * index.html and reads the saves afresh (like 저장하고 나가기 -> 이어하기: back to the last wave start).
+ * Ctrl+E (2026-11-22) does the same as F9: the user's CHERRY keyboard sends its own function on F9 (it opened the
+ * CHERRY Utility web page), so F9 never reached the app; the user picked "Ctrl+E 추가".
+ */
+const EDITOR_PAGE = "editor.html";
+const EDITOR_URL = `${SCHEME}://${HOST}/${EDITOR_PAGE}`;
+const EDITOR_FLAG = "--editor";
+const EDITOR_TITLE = "포켓로그 세션 에디터";
+// 2026-11-27 (2.0.0): the edition name without the old-name subtitle, which would make this title too long
+const LOCKED_TITLE = `${EDITION_NAME} - 세션 편집 중`;
+const EDITOR_LOCK_HTML = `<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>세션 편집 중</title><style>
+html,body{margin:0;height:100%;background:#000;color:#e8e8e8;font-family:"Malgun Gothic","맑은 고딕",sans-serif}
+body{display:flex;align-items:center;justify-content:center;text-align:center;user-select:none}
+h1{font-size:26px;font-weight:700;margin:0 0 18px}
+p{margin:8px 0;font-size:16px;color:#b8b8b8}
+kbd{display:inline-block;padding:1px 8px;border:1px solid #666;border-radius:4px;color:#e8e8e8;font-family:inherit}
+</style></head><body><main>
+<h1>세션 에디터에서 편집 중</h1>
+<p>에디터 창이 열려 있는 동안 게임은 멈춰 있습니다.</p>
+<p>에디터 창을 닫으면 게임이 첫 화면부터 다시 열립니다.</p>
+<p><kbd>F9</kbd> 또는 <kbd>Ctrl</kbd>+<kbd>E</kbd> 에디터 창으로 가기</p>
+</main></body></html>`;
+const EDITOR_LOCK_URL = `data:text/html;charset=utf-8,${encodeURIComponent(EDITOR_LOCK_HTML)}`;
+/** Started as `PokeRogue Offline.exe --editor` (a second start passes it on through the single-instance lock) */
+const launchedForEditor = process.argv.slice(1).includes(EDITOR_FLAG);
+/** The game's window (one) and the editor's (at most one) */
+let gameWindow = null;
+let editorWindow = null;
+/** The game window shows the lock page (or is about to) */
+let gameLocked = false;
+/** An editor is being opened (the question, the lock): a second F9 / Ctrl+E meanwhile does nothing */
+let editorOpening = false;
+/** The app is quitting: a closing editor no longer reloads the game */
+let quitting = false;
 
 // Must run before the app is ready: a standard, secure scheme behaves like https for fetch,
 // localStorage (saves), audio decoding and ES modules.
@@ -143,7 +194,80 @@ function blockNetwork() {
   );
 }
 
-function createWindow() {
+/**
+ * The navigation rules of every window: window.open is always denied (http(s) links open in the normal browser), and
+ * the page may only move to app://pokerogue/ URLs starting with `allowedPrefix`. The main process's own loadURL (the
+ * editor lock below) is not a page navigation and is not checked here.
+ */
+function guardNavigation(win, allowedPrefix) {
+  // Links in the game menu (wiki, Discord, GitHub) open in the normal browser, never inside the app
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith(allowedPrefix)) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) {
+        shell.openExternal(url);
+      }
+    }
+  });
+}
+
+/** F11: full screen, Ctrl+R / F5: reload (handy if something gets stuck); `extra(input)` returns true for a key it took */
+function handleKeys(win, extra) {
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") {
+      return;
+    }
+    if (input.key === "F11") {
+      win.setFullScreen(!win.isFullScreen());
+      event.preventDefault();
+    } else if (input.key === "F5" || (input.control && input.key.toLowerCase() === "r")) {
+      win.webContents.reload();
+      event.preventDefault();
+    } else if (extra && extra(input)) {
+      event.preventDefault();
+    }
+  });
+}
+
+/**
+ * Local fork (2026-11-22): the session editor's keys, F9 or Ctrl+E (no other modifier); "F9" / "Ctrl+E" (for the log)
+ * or null. Ctrl+E is matched by the physical key (`code`), so it also works with the Korean IME on (`key` is then "ㄷ").
+ */
+function editorKey(input) {
+  if (input.type !== "keyDown" || input.alt || input.meta) {
+    return null;
+  }
+  if (input.key === "F9" && !input.control && !input.shift) {
+    return "F9";
+  }
+  if (input.code === "KeyE" && input.control && !input.shift) {
+    return "Ctrl+E";
+  }
+  return null;
+}
+
+const alive = win => !!win && !win.isDestroyed();
+function bringToFront(win) {
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  if (!win.isVisible()) {
+    win.show();
+  }
+  win.focus();
+}
+
+/**
+ * The game's window, loading `startUrl` (index.html; the editor lock page when started with --editor, then `hidden`
+ * until the editor closes).
+ */
+function createWindow(startUrl = START_URL, { hidden = false } = {}) {
   const win = new BrowserWindow({
     width: 1280,
     height: 720,
@@ -152,7 +276,7 @@ function createWindow() {
     backgroundColor: "#000000",
     title: WINDOW_TITLE,
     autoHideMenuBar: true,
-    show: !selfTestDir,
+    show: !selfTestDir && !hidden,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -170,35 +294,36 @@ function createWindow() {
   // keep the edition name in the title bar (the game page would replace it with its own <title>)
   win.on("page-title-updated", event => event.preventDefault());
 
-  // Links in the game menu (wiki, Discord, GitHub) open in the normal browser, never inside the app
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      shell.openExternal(url);
-    }
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(`${SCHEME}://${HOST}/`)) {
-      event.preventDefault();
-      if (/^https?:\/\//i.test(url)) {
-        shell.openExternal(url);
-      }
-    }
-  });
+  guardNavigation(win, `${SCHEME}://${HOST}/`);
 
-  // F11: full screen, Ctrl+R / F5: reload (handy if something gets stuck)
-  win.webContents.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown") {
-      return;
+  // Local fork (2026-11-22): F9 or Ctrl+E opens the session editor (or brings it to the front). Without editor.html
+  // (the public edition) the keys go on to the game, which lets a player bind F9 in its keyboard settings
+  handleKeys(win, input => {
+    const key = editorKey(input);
+    if (!key || !editorAvailable()) {
+      return false;
     }
-    if (input.key === "F11") {
-      win.setFullScreen(!win.isFullScreen());
-      event.preventDefault();
-    } else if (input.key === "F5" || (input.control && input.key.toLowerCase() === "r")) {
-      win.webContents.reload();
+    openEditor(key);
+    return true;
+  });
+  // Ctrl+E's key-up must not reach the game either: E alone is a game key (cycle ability in the starter select)
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyUp" && input.code === "KeyE" && input.control && editorAvailable()) {
       event.preventDefault();
     }
   });
+  // Local fork (2026-11-22): the lock replaces the game page even if a beforeunload handler would keep it
+  win.webContents.on("will-prevent-unload", event => {
+    if (gameLocked) {
+      event.preventDefault();
+    }
+  });
+  win.on("closed", () => {
+    if (gameWindow === win) {
+      gameWindow = null;
+    }
+  });
+  gameWindow = win;
 
   if (selfTestDir) {
     // Local fork (2026-11-18): the window is offscreen (webPreferences above), so it is never shown, takes no focus
@@ -222,7 +347,181 @@ function createWindow() {
     runSelfTest(win);
   }
 
-  win.loadURL(START_URL);
+  win.loadURL(startUrl);
+  return win;
+}
+
+// ---- Local fork (2026-11-22): the session editor's window and the game lock (see EDITOR_PAGE) ----
+
+/** The game folder has the editor (the personal copy and the dev build; never the public edition zip) */
+function editorAvailable() {
+  return !selfTestDir && fs.existsSync(path.join(gameRoot(), EDITOR_PAGE));
+}
+
+function within(promise, ms, what) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_r, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Whether the game page is past its title screen (a run, starter select, ...): only then can opening the editor lose
+ * something (the play since the last wave start), so only then the player is asked first. ui.ts writes the UI mode
+ * into #touchControls' data-ui-mode; the title is "TITLE", and "" while the game is still loading.
+ */
+async function gameBusy(win) {
+  try {
+    const mode = await within(
+      win.webContents.executeJavaScript(`document.getElementById("touchControls")?.dataset.uiMode || ""`),
+      2000,
+      "ui mode",
+    );
+    return mode !== "" && mode !== "TITLE";
+  } catch {
+    return true;
+  }
+}
+
+/** Puts the lock page into the game window; true once the game page is gone */
+async function lockGame() {
+  const win = gameWindow;
+  if (!alive(win) || gameLocked) {
+    return true;
+  }
+  gameLocked = true;
+  win.setTitle(LOCKED_TITLE);
+  try {
+    await within(win.webContents.loadURL(EDITOR_LOCK_URL), 10000, "lock page");
+  } catch (e) {
+    console.error(`[editor] lock: ${e && e.message ? e.message : e}`);
+  }
+  if (!alive(win) || win.webContents.getURL().startsWith("data:")) {
+    return true;
+  }
+  // the game page could not be replaced: never open the editor next to a running game; start the game again
+  gameLocked = false;
+  win.setTitle(WINDOW_TITLE);
+  win.loadURL(START_URL).catch(() => {});
+  return false;
+}
+
+/** The editor has closed: the game starts again from index.html (it reads the saves afresh) */
+function unlockGame() {
+  if (!gameLocked) {
+    return;
+  }
+  gameLocked = false;
+  const win = gameWindow;
+  if (quitting || !alive(win)) {
+    return;
+  }
+  win.setTitle(WINDOW_TITLE);
+  win.loadURL(START_URL).catch(() => {});
+  bringToFront(win);
+}
+
+/** Opens the editor window (one at most), locking the game window first; `why` only goes to the log */
+async function openEditor(why) {
+  if (alive(editorWindow)) {
+    bringToFront(editorWindow);
+    return;
+  }
+  if (editorOpening) {
+    return;
+  }
+  if (!editorAvailable()) {
+    console.log(`[editor] ${why}: no ${EDITOR_PAGE} in ${gameRoot()}, so no session editor in this build`);
+    return;
+  }
+  editorOpening = true;
+  try {
+    const game = gameWindow;
+    if (alive(game) && !gameLocked) {
+      if (await gameBusy(game)) {
+        bringToFront(game);
+        const { response } = await dialog.showMessageBox(game, {
+          type: "question",
+          title: EDITOR_TITLE,
+          message: "세션 에디터를 열까요?",
+          detail:
+            "에디터가 열려 있는 동안 게임은 멈춥니다.\n"
+            + "지금 웨이브에서 한 것은 저장되지 않고, 에디터를 닫으면 게임이 첫 화면부터 다시 열립니다.\n"
+            + "(저장하고 나가기와 같습니다. 이어하기로 마지막 웨이브 시작 때부터 계속합니다.)",
+          buttons: ["에디터 열기", "취소"],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        });
+        if (response !== 0 || alive(editorWindow)) {
+          return;
+        }
+      }
+      if (!(await lockGame())) {
+        if (alive(game)) {
+          dialog.showMessageBox(game, {
+            type: "error",
+            title: EDITOR_TITLE,
+            message: "게임 창을 멈추지 못해 세션 에디터를 열지 않았습니다.",
+            noLink: true,
+          });
+        }
+        return;
+      }
+    }
+    createEditorWindow();
+  } finally {
+    editorOpening = false;
+  }
+}
+
+function createEditorWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 720,
+    minHeight: 480,
+    backgroundColor: "#1e1f24",
+    title: EDITOR_TITLE,
+    autoHideMenuBar: true,
+    // the same sandbox as the game's: no Node, no preload, the same session (saves, blocked network, app://)
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  editorWindow = win;
+  // only the editor's own pages (editor.html with any query or hash); the game never runs in this window
+  guardNavigation(win, `${SCHEME}://${HOST}/editor`);
+  handleKeys(win);
+  // the page keeps itself open with a beforeunload handler while it has unsaved changes: ask instead of silently
+  // ignoring the close (Electron's default)
+  win.webContents.on("will-prevent-unload", event => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: "warning",
+      title: EDITOR_TITLE,
+      message: "저장하지 않은 변경이 있습니다.",
+      detail: "나가면 저장하지 않은 변경은 사라집니다.",
+      buttons: ["나가기", "취소"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (choice === 0) {
+      event.preventDefault();
+    }
+  });
+  win.on("closed", () => {
+    if (editorWindow === win) {
+      editorWindow = null;
+    }
+    unlockGame();
+  });
+  win.loadURL(EDITOR_URL).catch(e => console.error(`[editor] ${e && e.message ? e.message : e}`));
   return win;
 }
 
@@ -1104,18 +1403,32 @@ async function runSelfTest(win) {
   }
 }
 
-if (!selfTestDir && !app.requestSingleInstanceLock()) {
+// Local fork (2026-11-22): a second start passes --editor on (additionalData; argv as well, Chromium may reorder it)
+if (!selfTestDir && !app.requestSingleInstanceLock({ editor: launchedForEditor })) {
   // One window at a time, so two copies never write the same save
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    const [win] = BrowserWindow.getAllWindows();
+  app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
+    // Local fork (2026-11-22): `PokeRogue Offline.exe --editor` while the game runs opens the editor in this app
+    const wantsEditor = (additionalData && additionalData.editor === true) || (argv || []).includes(EDITOR_FLAG);
+    if (wantsEditor && editorAvailable()) {
+      openEditor("second start with --editor");
+      return;
+    }
+    // the editor first while it is open (the game window only shows its lock page then)
+    const win = alive(editorWindow) ? editorWindow : alive(gameWindow) ? gameWindow : BrowserWindow.getAllWindows()[0];
     if (win) {
       if (win.isMinimized()) {
         win.restore();
       }
+      if (!win.isVisible()) {
+        win.show();
+      }
       win.focus();
     }
+  });
+  app.on("before-quit", () => {
+    quitting = true;
   });
 
   app.whenReady().then(() => {
@@ -1134,7 +1447,18 @@ if (!selfTestDir && !app.requestSingleInstanceLock()) {
     }
     registerGameProtocol();
     blockNetwork();
-    createWindow();
+    // Local fork (2026-11-22): `--editor`: only the editor shows; the game window waits hidden on its lock page and
+    // opens (index.html) when the editor closes, so editing a run and then playing it is one start
+    if (launchedForEditor && editorAvailable()) {
+      gameLocked = true;
+      createWindow(EDITOR_LOCK_URL, { hidden: true }).setTitle(LOCKED_TITLE);
+      createEditorWindow();
+    } else {
+      if (launchedForEditor && !selfTestDir) {
+        console.log(`[editor] --editor: no ${EDITOR_PAGE} in ${gameRoot()}, so the game opens`);
+      }
+      createWindow();
+    }
   });
 
   app.on("window-all-closed", () => app.quit());

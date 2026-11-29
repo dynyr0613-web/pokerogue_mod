@@ -89,7 +89,8 @@ describe("Ability - Mirror Armor", () => {
     game.override.battleStyle("double").enemyAbility(AbilityId.MIRROR_ARMOR).ability(AbilityId.INTIMIDATE);
     await game.classicMode.startBattle(SpeciesId.BULBASAUR, SpeciesId.CHARMANDER);
 
-    const [player1, player2, enemy1, enemy2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [player1, player2, , enemy1, enemy2] = game.scene.getField();
 
     // Enemy has intimidate, enemy should lose -1 atk
     game.move.select(MoveId.SPLASH);

@@ -2,6 +2,7 @@ import { globalScene } from "#app/global-scene";
 import { getPokemonNameWithAffix } from "#app/messages";
 import type { BattlerIndex } from "#enums/battler-index";
 import { PokemonPhase } from "#phases/pokemon-phase";
+import { fieldIndexOf } from "#utils/pokemon-utils";
 
 export class ShowAbilityPhase extends PokemonPhase {
   public readonly phaseName = "ShowAbilityPhase";
@@ -42,11 +43,12 @@ export class ShowAbilityPhase extends PokemonPhase {
 
     const pokemon = this.getPokemon();
 
+    // Local fork (2026-11-27): the field index from the shared helper (BattlerIndex was renumbered: ENEMY = 3)
     if (pokemon.isPlayer()) {
-      globalScene.currentBattle.lastPlayerInvolved = pokemon.getBattlerIndex() % 2;
+      globalScene.currentBattle.lastPlayerInvolved = fieldIndexOf(pokemon.getBattlerIndex());
     } else {
       /** If its an enemy pokemon, list it as last enemy to use ability or move */
-      globalScene.currentBattle.lastEnemyInvolved = pokemon.getBattlerIndex() % 2;
+      globalScene.currentBattle.lastEnemyInvolved = fieldIndexOf(pokemon.getBattlerIndex());
     }
 
     globalScene.abilityBar.showAbility(this.pokemonName, this.abilityName, this.passive, this.player).then(() => {

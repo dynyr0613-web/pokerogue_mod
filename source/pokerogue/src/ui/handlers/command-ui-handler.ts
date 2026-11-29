@@ -22,6 +22,11 @@ export class CommandUiHandler extends UiHandler {
 
   protected fieldIndex = 0;
   protected cursor2 = 0;
+  /**
+   * Local fork (2026-11-27): the third field slot's remembered command (a triple battle; it shared {@linkcode cursor2}
+   * with the second slot, so the third Pokémon's menu opened on the second one's last command)
+   */
+  protected cursor3 = 0;
 
   setup() {
     const ui = this.getUi();
@@ -196,9 +201,11 @@ export class CommandUiHandler extends UiHandler {
     const activePokemon = globalScene.getField()[this.fieldIndex];
     const currentTeras = globalScene.arena.playerTerasUsed;
     const canTera = activePokemon.isPlayer() && canTerastallize(activePokemon);
-    const plannedTera = +(
-      globalScene.currentBattle.preTurnCommands[0]?.command === Command.TERA && this.fieldIndex > 0
-    );
+    // Local fork (2026-11-27): the Terastallizations every earlier slot planned this turn (two in a triple battle)
+    let plannedTera = 0;
+    for (let i = 0; i < this.fieldIndex; i++) {
+      plannedTera += +(globalScene.currentBattle.preTurnCommands[i]?.command === Command.TERA);
+    }
     return canTera && currentTeras + plannedTera < MAX_TERAS_PER_ARENA;
   }
 
@@ -212,13 +219,21 @@ export class CommandUiHandler extends UiHandler {
   }
 
   getCursor(): number {
+    // Local fork (2026-11-27): one remembered cursor per player field slot (three in a triple battle); every other
+    // field index as before
+    if (this.fieldIndex === 2) {
+      return this.cursor3;
+    }
     return this.fieldIndex ? this.cursor2 : this.cursor;
   }
 
   setCursor(cursor: number): boolean {
     const changed = this.getCursor() !== cursor;
     if (changed) {
-      if (this.fieldIndex) {
+      if (this.fieldIndex === 2) {
+        // Local fork (2026-11-27): the third slot of a triple battle
+        this.cursor3 = cursor;
+      } else if (this.fieldIndex) {
         this.cursor2 = cursor;
       } else {
         this.cursor = cursor;

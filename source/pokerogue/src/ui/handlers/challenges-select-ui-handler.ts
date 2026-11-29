@@ -9,7 +9,7 @@ import { TabMenu } from "#ui/tab-menu";
 import { addTextObject } from "#ui/text";
 import { UiHandler } from "#ui/ui-handler";
 import { addWindow } from "#ui/ui-theme";
-import { getRibbonsToAward } from "#utils/challenge-utils";
+import { getRibbonsToAward, turnOffExclusiveChallenges } from "#utils/challenge-utils";
 import { getLocalizedSpriteKey } from "#utils/common";
 import { addMask } from "#utils/mask-utils";
 import { getRibbonKey, orderedRibbons } from "#utils/ribbon-utils";
@@ -628,8 +628,12 @@ export class GameChallengesUiHandler extends UiHandler {
           break;
         case Button.RIGHT:
           if (challenges.length > 0) {
-            success = this.getActiveChallenge().increaseValue();
+            const challenge = this.getActiveChallenge();
+            success = challenge.increaseValue();
             if (success) {
+              // Local fork (2026-11-26): turning the Double Battle challenge on turns the Triple Battle challenge off and
+              // the other way round (plan docs/더블_트리플_챌린지_계획_20261126.md)
+              turnOffExclusiveChallenges(globalScene.gameMode.challenges, challenge);
               this.updateText();
             }
           }

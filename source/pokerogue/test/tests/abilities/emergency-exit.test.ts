@@ -5,6 +5,7 @@
  */
 
 import { AbilityId } from "#enums/ability-id";
+import { BattlerIndex } from "#enums/battler-index";
 import { MoveId } from "#enums/move-id";
 import { SpeciesId } from "#enums/species-id";
 import { UiMode } from "#enums/ui-mode";
@@ -67,11 +68,13 @@ describe("Ability - Emergency Exit", () => {
     game.move.changeMoveset(p1, [MoveId.THUNDERBOLT, MoveId.FALSE_SWIPE]);
     game.move.changeMoveset(p2, [MoveId.SPLASH]);
 
-    game.move.select(MoveId.THUNDERBOLT, 0, 2);
+    // Local fork (2026-11-27): the enemy slots by name (BattlerIndex renumbered: ENEMY = 3, ENEMY_2 = 4)
+    game.move.select(MoveId.THUNDERBOLT, 0, BattlerIndex.ENEMY);
     game.move.select(MoveId.SPLASH, 1);
     await game.toNextTurn();
 
-    game.move.select(MoveId.FALSE_SWIPE, 0, 3);
+    // Local fork (2026-11-27): the enemy slots by name (BattlerIndex renumbered: ENEMY = 3, ENEMY_2 = 4)
+    game.move.select(MoveId.FALSE_SWIPE, 0, BattlerIndex.ENEMY_2);
     game.move.select(MoveId.SPLASH, 1);
 
     const handler = await getModifierShopHandler();
@@ -86,11 +89,13 @@ describe("Ability - Emergency Exit", () => {
     game.move.changeMoveset(p1, [MoveId.ROAR, MoveId.FALSE_SWIPE]);
     game.move.changeMoveset(p2, [MoveId.SPLASH]);
 
-    game.move.select(MoveId.ROAR, 0, 2);
+    // Local fork (2026-11-27): the enemy slots by name (BattlerIndex renumbered: ENEMY = 3, ENEMY_2 = 4)
+    game.move.select(MoveId.ROAR, 0, BattlerIndex.ENEMY);
     game.move.select(MoveId.SPLASH, 1);
     await game.toNextTurn();
 
-    game.move.select(MoveId.FALSE_SWIPE, 0, 3);
+    // Local fork (2026-11-27): the enemy slots by name (BattlerIndex renumbered: ENEMY = 3, ENEMY_2 = 4)
+    game.move.select(MoveId.FALSE_SWIPE, 0, BattlerIndex.ENEMY_2);
     game.move.select(MoveId.SPLASH, 1);
 
     const handler = await getModifierShopHandler();

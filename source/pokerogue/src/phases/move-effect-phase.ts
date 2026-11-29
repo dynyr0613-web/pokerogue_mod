@@ -177,7 +177,7 @@ export class MoveEffectPhase extends PokemonPhase {
       user.turnData.hitsLeft = hitCount.value;
       // Fork: Prism state for this move use
       user.turnData.prismMessageShown = false;
-      user.turnData.prismPartner = undefined;
+      user.turnData.prismPartners = [];
     }
 
     // Local fork (2026-11-16): Z / Max moves. History keeps the slot's original move (Encore, Disable, Torment,
@@ -403,11 +403,8 @@ export class MoveEffectPhase extends PokemonPhase {
     }
 
     // Commander causes moves used against the target to miss
-    if (
-      !fieldTargeted
-      && globalScene.currentBattle.double
-      && target.getAlly()?.getTag(BattlerTagType.COMMANDED)?.getSourcePokemon() === target
-    ) {
+    // Local fork (2026-11-27): a Dondozo in any ally slot (`Pokemon.isCommanding`)
+    if (!fieldTargeted && globalScene.currentBattle.double && target.isCommanding()) {
       return [HitCheckResult.MISS, 0];
     }
 
@@ -680,12 +677,14 @@ export class MoveEffectPhase extends PokemonPhase {
         // and then determing if refactoring `applyMove` to return the damage dealt is appropriate.
         applyAbAttrs("PostDamageAbAttr", { pokemon: target, damage: 0, source: user });
         // Fork: the partner splashed by Prism gets the same end-of-move check
-        const prismPartner = user.turnData.prismPartner;
-        if (prismPartner?.isActive(true)) {
-          applyAbAttrs("PostDamageAbAttr", { pokemon: prismPartner, damage: 0, source: user });
+        // Local fork (2026-11-27): every partner of the last splash (two in a triple battle)
+        for (const prismPartner of user.turnData.prismPartners) {
+          if (prismPartner.isActive(true)) {
+            applyAbAttrs("PostDamageAbAttr", { pokemon: prismPartner, damage: 0, source: user });
+          }
         }
       }
-      user.turnData.prismPartner = undefined;
+      user.turnData.prismPartners = [];
     }
   }
 
@@ -733,7 +732,8 @@ export class MoveEffectPhase extends PokemonPhase {
    */
   protected applyMoveDamage(user: Pokemon, target: Pokemon, effectiveness: TypeDamageMultiplier): MoveDamageTuple {
     // TODO: make sure this doesn't break anything, possibly find better solution
-    if (this.move.hasAttr("HealOnAllyAttr") && target === user.getAlly()) {
+    // Local fork (2026-11-27): either field ally (two in a triple battle)
+    if (this.move.hasAttr("HealOnAllyAttr") && user.isFieldAlly(target)) {
       return [HitCheckResult.HIT, 0, false];
     }
 
@@ -855,34 +855,41 @@ export class MoveEffectPhase extends PokemonPhase {
     if (!prism) {
       return;
     }
-    const partner = target.getAlly();
-    if (
-      !partner
-      || partner === user
-      || partner.isPlayer() === user.isPlayer()
-      || !partner.isActive(true)
-      || partner.findTags(t => t instanceof ProtectedTag).length > 0
-      || partner.getTag(SemiInvulnerableTag)
-      || partner.getTag(SubstituteTag)
-      || target.getTag(BattlerTagType.COMMANDED)?.getSourcePokemon() === partner
-    ) {
-      return;
+    // Local fork (2026-11-27): every field ally of the target takes the share, like Flame Burst's splash (two in a
+    // triple battle, the Triple Battle challenge; a double battle's one partner, as before). The message still shows
+    // once per move use, naming the first partner splashed.
+    const splashed: Pokemon[] = [];
+    for (const partner of target.getFieldAllies()) {
+      if (
+        partner === user
+        || partner.isPlayer() === user.isPlayer()
+        || !partner.isActive(true)
+        || partner.findTags(t => t instanceof ProtectedTag).length > 0
+        || partner.getTag(SemiInvulnerableTag)
+        || partner.getTag(SubstituteTag)
+        || target.getTag(BattlerTagType.COMMANDED)?.getSourcePokemon() === partner
+      ) {
+        continue;
+      }
+      const dealt = partner.damageAndUpdate(toDmgValue(damage * prism.getSplashRatio()), {
+        result: HitResult.EFFECTIVE,
+        source: user,
+      });
+      // Counted like a hit, so Wimp Out / Emergency Exit see the splash total after a multi-hit
+      partner.turnData.damageTaken += dealt;
+      splashed.push(partner);
+      if (!user.turnData.prismMessageShown) {
+        user.turnData.prismMessageShown = true;
+        globalScene.phaseManager.queueMessage(
+          i18next.t("modifier:prismApply", {
+            pokemonNameWithAffix: getPokemonNameWithAffix(partner),
+            typeName: prism.type.name,
+          }),
+        );
+      }
     }
-    const dealt = partner.damageAndUpdate(toDmgValue(damage * prism.getSplashRatio()), {
-      result: HitResult.EFFECTIVE,
-      source: user,
-    });
-    // Counted like a hit, so Wimp Out / Emergency Exit see the splash total after a multi-hit
-    partner.turnData.damageTaken += dealt;
-    user.turnData.prismPartner = partner;
-    if (!user.turnData.prismMessageShown) {
-      user.turnData.prismMessageShown = true;
-      globalScene.phaseManager.queueMessage(
-        i18next.t("modifier:prismApply", {
-          pokemonNameWithAffix: getPokemonNameWithAffix(partner),
-          typeName: prism.type.name,
-        }),
-      );
+    if (splashed.length > 0) {
+      user.turnData.prismPartners = splashed;
     }
   }
 
@@ -1224,7 +1231,10 @@ export class MoveEffectPhase extends PokemonPhase {
       return;
     }
     const chosen = this.getFirstTarget();
-    const partner = chosen?.getAlly();
+    // Local fork (2026-11-27): in a triple battle (the Triple Battle challenge) the second target is the chosen target's
+    // nearest active ally (`Pokemon.getNearestAlly`: the middle one for a side target, the left one first for the
+    // middle target); a double battle's one ally, as before
+    const partner = chosen?.getNearestAlly();
     if (!chosen || !partner?.isActive(true) || partner === user || !user.isOpponent(chosen)) {
       return;
     }

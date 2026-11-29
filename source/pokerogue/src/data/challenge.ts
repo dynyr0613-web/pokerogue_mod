@@ -5,6 +5,7 @@ import { globalScene } from "#app/global-scene";
 import { speciesDataRegistry } from "#app/global-species-data-registry";
 import { EvoCondKey, type SpeciesFormEvolution } from "#balance/pokemon-evolutions";
 import { tmPoolTiers } from "#balance/tm-pool-tiers";
+import { CHALLENGE_FIELD_SIZES } from "#data/battle-format"; // Local fork (2026-11-26)
 import { allAbilities, allMoves } from "#data/data-lists";
 import type { PokemonSpecies, PokemonSpeciesForm } from "#data/pokemon-species";
 import { AbilityAttr } from "#enums/ability-attr";
@@ -566,6 +567,19 @@ export abstract class Challenge {
    * @returns Whether this modification was applied
    */
   public applyPassiveAbilityModify(speciesId: SpeciesId, abilityId: ValueHolder<AbilityId>) {
+    return false;
+  }
+
+  /**
+   * Local fork (2026-11-26): asks for a bigger battle field (the Double / Triple Battle challenges). A challenge only
+   * ever raises the value, so with both on the bigger field wins; the engine caps it (`engineFieldSize`,
+   * src/data/battle-format.ts).
+   * @param waveIndex - The wave number
+   * @param battleType - The type of the battle
+   * @param fieldSize - Holder for the field size asked for (1 single, 2 double, 3 triple)
+   * @returns Whether this challenge did anything
+   */
+  public applyBattleFieldSize(waveIndex: number, battleType: BattleType, fieldSize: NumberHolder): boolean {
     return false;
   }
 
@@ -1279,7 +1293,12 @@ export class HardcoreChallenge extends Challenge {
   }
 
   override applyShopItem(shopItem: ModifierTypeOption | null, isValid: BooleanHolder): boolean {
-    isValid.value = shopItem?.type.group !== "revive";
+    // Local fork (2026-11-26): only ever refuses an item, so another challenge's refusal (the Double / Triple Battle
+    // challenges drop the Lures) stands whatever the order; the reward re-roll resets the holder for each candidate
+    // (`getModifierTypeOptionWithRetry`), so a revive alone gives the same result as before
+    if (shopItem?.type.group === "revive") {
+      isValid.value = false;
+    }
     return true;
   }
 
@@ -1765,6 +1784,71 @@ export class AbilityRandomizerChallenge extends Challenge {
 }
 
 /**
+ * Local fork (2026-11-26): the shared part of the Double Battle and Triple Battle challenges (the user: "더블 배틀
+ * 챌린지 추가하고, 챌린지 한정 트리플 배틀(트리플 배틀 챌린지에서만)도 추가해보죠"; plan
+ * docs/더블_트리플_챌린지_계획_20261126.md). Every battle of the run asks for this challenge's field size
+ * (`decideFieldSize`, src/data/battle-format.ts), and the Lures (group "lure": 더블배틀코롱, 실버코롱, 골드코롱), which
+ * would do nothing, leave the wave rewards and the shop (and a Mystery Encounter's fixed rewards, which ask
+ * `isRewardRefusedByFieldSizeChallenge` in challenge-utils.ts). No ribbon and no achievement of its own; it blocks
+ * none of the others.
+ */
+abstract class BattleFieldSizeChallenge extends Challenge {
+  /**
+   * The field size this challenge asks for, from the shared table (`CHALLENGE_FIELD_SIZES`, src/data/battle-format.ts)
+   * that the Session Editor reads as well
+   */
+  protected get fieldSize(): number {
+    return CHALLENGE_FIELD_SIZES[this.id] ?? 1;
+  }
+
+  public override get category(): ChallengeCategory {
+    return ChallengeCategory.GIMMICK;
+  }
+
+  public override get difficulty(): number {
+    return 0;
+  }
+
+  public override applyBattleFieldSize(_waveIndex: number, _battleType: BattleType, fieldSize: NumberHolder): boolean {
+    if (fieldSize.value >= this.fieldSize) {
+      return false;
+    }
+    fieldSize.value = this.fieldSize;
+    return true;
+  }
+
+  public override applyShopItem(shopItem: ModifierTypeOption | null, isValid: BooleanHolder): boolean {
+    // Only ever refuses: Hardcore's refusal of the revives stands as well, in either order
+    if (shopItem?.type.group === "lure") {
+      isValid.value = false;
+      return true;
+    }
+    return false;
+  }
+
+  public override applyWaveReward(reward: ModifierTypeOption | null, isValid: BooleanHolder): boolean {
+    return this.applyShopItem(reward, isValid);
+  }
+}
+
+/** Local fork (2026-11-26): every battle is a double battle (더블 배틀 챌린지) */
+export class DoubleBattleChallenge extends BattleFieldSizeChallenge {
+  constructor() {
+    super(Challenges.DOUBLE_BATTLE, 1);
+  }
+}
+
+/**
+ * Local fork (2026-11-26): every battle is a triple battle (트리플 배틀 챌린지). It asks for 3, which the engine runs since
+ * the triple engine (stage B, 2026-11-27; `ENGINE_MAX_FIELD_SIZE`, src/data/battle-format.ts).
+ */
+export class TripleBattleChallenge extends BattleFieldSizeChallenge {
+  constructor() {
+    super(Challenges.TRIPLE_BATTLE, 1);
+  }
+}
+
+/**
  * @param source - A challenge to copy, or an object of a challenge's properties. Missing values are treated as defaults.
  * @returns The challenge in question.
  * @throws An error if a challenge object with an invalid ID is passed in
@@ -1798,6 +1882,11 @@ export function copyChallenge(source: Challenge | any): Challenge {
       return MovesetRandomizerChallenge.loadChallenge(source);
     case Challenges.ABILITY_RANDOMIZER:
       return AbilityRandomizerChallenge.loadChallenge(source);
+    // Local fork (2026-11-26): the Double / Triple Battle challenges
+    case Challenges.DOUBLE_BATTLE:
+      return DoubleBattleChallenge.loadChallenge(source);
+    case Challenges.TRIPLE_BATTLE:
+      return TripleBattleChallenge.loadChallenge(source);
     default:
       challengeId satisfies never;
       throw new Error("Unknown challenge copied");
@@ -1822,6 +1911,9 @@ export function initChallenges(): void {
     new PassivesChallenge(),
     new MovesetRandomizerChallenge(),
     new AbilityRandomizerChallenge(),
+    // Local fork (2026-11-26): after Hardcore (both only ever refuse a shop item or reward, so the order is safe anyway)
+    new DoubleBattleChallenge(),
+    new TripleBattleChallenge(),
   );
 }
 
@@ -1839,6 +1931,8 @@ const challengeMap: Record<Challenges, Constructor<Challenge>> = {
   [Challenges.PASSIVES]: PassivesChallenge,
   [Challenges.MOVESET_RANDOMIZER]: MovesetRandomizerChallenge,
   [Challenges.ABILITY_RANDOMIZER]: AbilityRandomizerChallenge,
+  [Challenges.DOUBLE_BATTLE]: DoubleBattleChallenge, // Local fork (2026-11-26)
+  [Challenges.TRIPLE_BATTLE]: TripleBattleChallenge, // Local fork (2026-11-26)
 };
 
 function getChallenge(challengeId: Challenges): Challenge {

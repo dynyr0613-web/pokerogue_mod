@@ -14,6 +14,7 @@ import { HitResult } from "#enums/hit-result";
 import type { MoveId } from "#enums/move-id";
 import { StatusEffect } from "#enums/status-effect";
 import { SwitchType } from "#enums/switch-type";
+import { followFieldInGiantLayout } from "#field/battle-slot-layout"; // Local fork (2026-11-27 evening, 11-28)
 import type { EnemyPokemon, PlayerPokemon, Pokemon } from "#field/pokemon";
 import { PokemonInstantReviveModifier } from "#modifiers/modifier";
 import type { Move } from "#moves/move";
@@ -213,6 +214,8 @@ export class FaintPhase extends PokemonPhase {
         /**
          * If the player has exactly one Pokemon in total at this point in a double battle, and that Pokemon
          * is already on the field, unshift a phase that moves that Pokemon to center position.
+         * Local fork (2026-11-27): a triple battle the same way (the lone survivor to the centre and slot 0); with two
+         * left and none in reserve nothing happens, so they keep their slots (the user: "2마리 남으면 자리 유지")
          */
         globalScene.phaseManager.unshiftNew("ToggleDoublePositionPhase", true);
       } else if (legalPlayerPartyPokemon.length > 0) {
@@ -230,7 +233,9 @@ export class FaintPhase extends PokemonPhase {
           .findIndex(p => p.isActive() && !p.isOnField() && p.trainerSlot === (pokemon as EnemyPokemon).trainerSlot);
         if (reserveIndex > -1) {
           // Local fork (2026-11-08): a wild encounter relay (강력한 물질?) has no trainer to pick who comes next
-          // (SwitchSummonPhase's -1 asks the trainer), so its first reserve in party order comes out
+          // (SwitchSummonPhase's -1 asks the trainer), so its first reserve in party order comes out.
+          // Local fork (2026-11-26): two can faint in one turn under the Double / Triple Battle challenge and pick the
+          // same reserve here; SwitchSummonPhase then picks again for the second (`ensureEnemyReserve`)
           const slotIndex = globalScene.currentBattle.trainer ? -1 : reserveIndex;
           globalScene.phaseManager.pushNew(
             "SwitchSummonPhase",
@@ -273,6 +278,12 @@ export class FaintPhase extends PokemonPhase {
             globalScene.currentBattle.addPostBattleLoot(pokemon as EnemyPokemon);
           }
           pokemon.leaveField();
+          // Local fork (2026-11-27 evening), D3 QA fix: in a triple battle's giant layout (P5 / D3) the layout follows a
+          // faint at once (a giant gone: D3 to P5 or the plain triple, P5 to plain; any faint: the neighbours' spots by
+          // the giants left), not after the rewards and the next wave's slide; single and double battles and a plain
+          // triple keep their zoom until the next summon, as before. 11-28 review fix: the plain triple at zoom 1 once
+          // nobody is left on the field (both sides down in the same turn; followFieldInGiantLayout)
+          followFieldInGiantLayout();
           this.end();
         },
       });

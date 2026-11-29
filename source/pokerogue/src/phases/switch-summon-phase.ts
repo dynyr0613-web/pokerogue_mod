@@ -2,6 +2,7 @@ import { applyAbAttrs } from "#abilities/apply-ab-attrs";
 import { audioManager } from "#app/global-audio-manager";
 import { globalScene } from "#app/global-scene";
 import { getPokemonNameWithAffix } from "#app/messages";
+import { trainerSlotOfField } from "#data/battle-format"; // Local fork (2026-11-27): trainer / partner / trainer
 import { SubstituteTag } from "#data/battler-tags";
 import { allMoves } from "#data/data-lists";
 import { SpeciesFormChangeActiveTrigger } from "#data/form-change-triggers";
@@ -10,12 +11,12 @@ import { getTitledName } from "#data/pokemon-marks";
 import { ArenaTagSide } from "#enums/arena-tag-side";
 import { Command } from "#enums/command";
 import { SwitchType } from "#enums/switch-type";
-import { TrainerSlot } from "#enums/trainer-slot";
 import type { Pokemon } from "#field/pokemon";
 import { SwitchEffectTransferModifier } from "#modifiers/modifier";
 import { clearPursuitIntercepts, queuePursuitBeforeSwitch } from "#moves/custom-pursuit"; // Local fork (2026-11-19)
 import { SummonPhase } from "#phases/summon-phase";
 import type { MoveAttrString } from "#types/move-types";
+import { toBattlerIndex } from "#utils/pokemon-utils";
 import { inSpeedOrder } from "#utils/speed-order-generator";
 import i18next from "i18next";
 
@@ -28,7 +29,8 @@ const SELF_SWITCH_MOVE_ATTRS = ["ForceSwitchOutAttr", "PartingShotAttr"] as cons
 export class SwitchSummonPhase extends SummonPhase {
   public readonly phaseName: "SwitchSummonPhase" | "ReturnPhase" = "SwitchSummonPhase";
   private readonly switchType: SwitchType;
-  private readonly slotIndex: number;
+  /** Local fork (2026-11-26): no longer `readonly`, an enemy's reserve can be picked again (see {@linkcode preSummon}) */
+  private slotIndex: number;
   private readonly doReturn: boolean;
 
   private lastPokemon: Pokemon;
@@ -110,14 +112,25 @@ export class SwitchSummonPhase extends SummonPhase {
   preSummon(): void {
     if (!this.player) {
       if (this.slotIndex === -1) {
+        // Local fork (2026-11-27): the slot's own trainer (trainerSlotOfField), so a pair trainer's slot 2 in a triple
+        // battle is refilled from the trainer's reserves, not the partner's; slot 0 / 1 as before
         //@ts-expect-error
-        this.slotIndex = globalScene.currentBattle.trainer?.getNextSummonIndex(
-          this.fieldIndex ? TrainerSlot.TRAINER_PARTNER : TrainerSlot.TRAINER,
-        ); // TODO: what would be the default trainer-slot fallback?
+        this.slotIndex = globalScene.currentBattle.trainer?.getNextSummonIndex(trainerSlotOfField(this.fieldIndex)); // TODO: what would be the default trainer-slot fallback?
+      }
+      // Local fork (2026-11-26): the Double / Triple Battle challenge makes a lone trainer and a wild encounter relay
+      // (강력한 물질?) fight with two on the field, so two of their switches can land in one turn: a reserve picked
+      // earlier (the faint-time pick of a relay, an AI switch) may by now be the fainted Pokémon the other switch put in
+      // its place, or the one it sent out; and the last reserve leaves the second switch nothing (it used to crash).
+      // Such a switch picks again now, and with no reserve left the slot stays empty. Never happens without the
+      // challenge: every other switch's pick is still a reserve here (a switch with itself is left as it was).
+      if (!this.ensureEnemyReserve()) {
+        this.switchSkipped = true;
+        this.end();
+        return;
       }
       // Local fork (2026-11-08): a wild encounter reserve (no trainer) comes out without a trainer or ball tray
       if (this.slotIndex > -1 && globalScene.currentBattle.trainer) {
-        this.showEnemyTrainer(this.fieldIndex % 2 ? TrainerSlot.TRAINER_PARTNER : TrainerSlot.TRAINER);
+        this.showEnemyTrainer(trainerSlotOfField(this.fieldIndex));
         globalScene.pbTrayEnemy.showPbTray(globalScene.getEnemyParty());
       }
     }
@@ -159,9 +172,7 @@ export class SwitchSummonPhase extends SummonPhase {
             pokemonName: getPokemonNameWithAffix(pokemon),
           })
         : i18next.t("battle:trainerComeBack", {
-            trainerName: globalScene.currentBattle.trainer?.getName(
-              this.fieldIndex % 2 ? TrainerSlot.TRAINER_PARTNER : TrainerSlot.TRAINER,
-            ),
+            trainerName: globalScene.currentBattle.trainer?.getName(trainerSlotOfField(this.fieldIndex)),
             pokemonName: pokemon.getNameToRender(),
           }),
     );
@@ -172,7 +183,8 @@ export class SwitchSummonPhase extends SummonPhase {
       targets: pokemon,
       duration: 250,
       ease: "Sine.easeIn",
-      scale: 0.5,
+      // Local fork (2026-11-27 night): times the side's drawn size (P5's 0.75; 1 everywhere else, so 0.5 as before)
+      scale: 0.5 * pokemon.getFieldDisplayScale(),
       onComplete: () => {
         globalScene.time.delayedCall(750, () => this.switchAndSummon());
         pokemon.leaveField(this.switchType === SwitchType.SWITCH, false);
@@ -304,7 +316,15 @@ export class SwitchSummonPhase extends SummonPhase {
     const moveId = globalScene.currentBattle.lastMoveUsedAs ?? globalScene.currentBattle.lastMove;
     const lastUsedMove = moveId ? allMoves[moveId] : undefined;
 
-    const currentCommand = globalScene.currentBattle.turnCommands[this.fieldIndex]?.command;
+    // Local fork (2026-11-27), review fix: turn commands are keyed by battler index. Single and double battles read
+    // `turnCommands[fieldIndex]` exactly as before (an enemy's switch reads the player's command in the same slot, an
+    // upstream quirk kept because it decides the turn count of every enemy AI switch-in in Classic, Endless and Daily,
+    // and so Fake Out and the AI's move scoring); a triple battle (the Triple Battle challenge only) reads the
+    // switching side's own command
+    const commandIndex =
+      globalScene.currentBattle.getBattlerCount() >= 3 ? toBattlerIndex(this.player, this.fieldIndex) : this.fieldIndex;
+    const currentCommand =
+      this.fieldIndex < 0 ? undefined : globalScene.currentBattle.turnCommands[commandIndex]?.command;
     // Local fork (2026-11-20): or a switching move's switch that waited for a Pursuit (`moveSwitch`)
     const lastPokemonIsForceSwitchedAndNotFainted =
       (this.moveSwitch || SELF_SWITCH_MOVE_ATTRS.some(attr => lastUsedMove?.hasAttr(attr)))
@@ -358,6 +378,52 @@ export class SwitchSummonPhase extends SummonPhase {
   }
 
   /**
+   * Local fork (2026-11-26): whether the enemy party member at `slotIndex` can come out for this switch: it exists,
+   * can fight and is not on the field, or it is the very Pokémon this switch takes out (a switch with itself, left as
+   * it always was)
+   * @param slotIndex - An index in the enemy party
+   */
+  private isEnemyReserve(slotIndex: number | undefined): boolean {
+    const pokemon = slotIndex == null || slotIndex < 0 ? undefined : globalScene.getEnemyParty()[slotIndex];
+    if (!pokemon?.isAllowedInBattle()) {
+      return false;
+    }
+    return !pokemon.isOnField() || pokemon === this.getPokemon();
+  }
+
+  /**
+   * Local fork (2026-11-26): keeps the enemy's pick when it can still come out, else picks again (see
+   * {@linkcode preSummon})
+   * @returns Whether this switch has a Pokémon to send out
+   */
+  private ensureEnemyReserve(): boolean {
+    if (this.isEnemyReserve(this.slotIndex)) {
+      return true;
+    }
+    this.slotIndex = this.pickEnemyReserve();
+    return this.isEnemyReserve(this.slotIndex);
+  }
+
+  /**
+   * Local fork (2026-11-26): picks the enemy's reserve again when the one picked earlier is gone (see
+   * {@linkcode preSummon}): the trainer chooses as for any switch, a wild encounter relay sends its first reserve in
+   * party order
+   * @returns The index of the reserve in the enemy party, `-1` when there is none
+   */
+  private pickEnemyReserve(): number {
+    const { trainer } = globalScene.currentBattle;
+    if (trainer) {
+      // `getNextSummonIndex` gives `undefined` when the trainer has no reserve left
+      const index: number | undefined = trainer.getNextSummonIndex(trainerSlotOfField(this.fieldIndex));
+      return index ?? -1;
+    }
+    const battlerCount = globalScene.currentBattle.getBattlerCount();
+    return globalScene
+      .getEnemyParty()
+      .findIndex((p, i) => i >= battlerCount && p.isAllowedInBattle() && !p.isOnField());
+  }
+
+  /**
    * Get the text to be displayed when a pokemon is forced to switch and leave the field.
    * @param switchedInPokemon - The Pokemon having newly been sent in.
    * @returns The text to display.
@@ -385,9 +451,7 @@ export class SwitchSummonPhase extends SummonPhase {
 
     // "Trainer sent out XYZ!"
     return i18next.t("battle:trainerGo", {
-      trainerName: globalScene.currentBattle.trainer?.getName(
-        this.fieldIndex % 2 ? TrainerSlot.TRAINER_PARTNER : TrainerSlot.TRAINER,
-      ),
+      trainerName: globalScene.currentBattle.trainer?.getName(trainerSlotOfField(this.fieldIndex)),
       pokemonName: this.getPokemon().getNameToRender(),
     });
   }

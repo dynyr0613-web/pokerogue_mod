@@ -23,6 +23,7 @@ import type {
   GeneralSettings,
   UserFacingSettings,
 } from "#types/settings";
+import { DEFAULT_MOVE_WINDOW_STYLE } from "#ui/move-window/move-window-style-ids";
 
 const defaultGeneralSettings: GeneralSettings = {
   battleCursorMemory: false,
@@ -55,6 +56,8 @@ const defaultDisplaySettings: DisplaySettings = {
   enableMoveInfo: true,
   hideUsername: false,
   moneyFormat: MoneyFormat.NORMAL,
+  moveWindowStyle: DEFAULT_MOVE_WINDOW_STYLE, // Local fork (2026-11-27): move window styles ("기술 창": 표 목록)
+  moveDetailCard: true, // Local fork (2026-11-27): 기술 정보 카드, on by default (2.0.0: holding C opens the card)
   shopCursorTarget: ShopCursorTarget.REWARDS,
   shopOverlayOpacity: 0.8,
   showArenaFlyout: true,

@@ -467,6 +467,9 @@ function getTeamTransformations(): PokemonTransformation[] {
     // let one Pokémon with every mark complete the collection for each species it turns into)
     applyWildMark(transformation.newPokemon);
     applyWildAlpha(transformation.newPokemon);
+    // Local fork (2026-11-22): but one made from a Pokémon the Session Editor made or changed, which takes over its
+    // IVs, EVs, luck and moves, records nothing either (session-editor-flags.ts)
+    transformation.newPokemon.sessionEditorEdited = transformation.previousPokemon.sessionEditorEdited;
   }
 
   return pokemonTransformations;
@@ -575,8 +578,10 @@ async function postProcessTransformedPokemon(
   newPokemon.nature = [Nature.HARDY, Nature.DOCILE, Nature.BASHFUL, Nature.QUIRKY, Nature.SERIOUS][randSeedInt(5)];
 
   // For pokemon at/below 570 BST or any shiny pokemon, unlock it permanently as if you had caught it
+  // Local fork (2026-11-22): not one made from a Pokémon the Session Editor made or changed (session-editor-flags.ts)
   if (
     !forBattle
+    && !newPokemon.sessionEditorEdited
     && (newPokemon.getSpeciesForm().getBaseStatTotal() <= NON_LEGENDARY_BST_THRESHOLD || newPokemon.isShiny())
   ) {
     if (
@@ -834,7 +839,13 @@ async function addEggMoveToNewPokemonMoveset(
       }
 
       // For pokemon that the player owns (including ones just caught), unlock the egg move
-      if (!forBattle && randomEggMoveIndex != null && globalScene.gameData.dexData[speciesRootForm].caughtAttr) {
+      // Local fork (2026-11-22): not for one the Session Editor made or changed (session-editor-flags.ts)
+      if (
+        !forBattle
+        && randomEggMoveIndex != null
+        && globalScene.gameData.dexData[speciesRootForm].caughtAttr
+        && !newPokemon.sessionEditorEdited
+      ) {
         await globalScene.gameData.setEggMoveUnlocked(
           speciesDataRegistry.getSpecies(speciesRootForm),
           randomEggMoveIndex,

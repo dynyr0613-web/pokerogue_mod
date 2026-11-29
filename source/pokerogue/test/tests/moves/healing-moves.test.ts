@@ -224,7 +224,8 @@ describe("Moves - Healing Moves", () => {
         game.override.battleStyle("double");
         await game.classicMode.startBattle(SpeciesId.BULBASAUR, SpeciesId.OMANYTE);
 
-        const [_, omantye, karp1] = game.scene.getField();
+        // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+        const [_, omantye, , karp1] = game.scene.getField();
         omantye.hp = 1;
 
         game.move.use(MoveId.POLLEN_PUFF, BattlerIndex.PLAYER, BattlerIndex.PLAYER_2);

@@ -79,6 +79,19 @@ export class ClassicModeHelper extends GameManagerHelper {
         },
         () => this.game.isCurrentPhase("CommandPhase") || this.game.isCurrentPhase("TurnInitPhase"),
       );
+
+      // Local fork (2026-11-27): a triple battle asks for its third slot too
+      if ((this.game.scene.currentBattle?.getBattlerCount() ?? 1) >= 3) {
+        this.game.onNextPrompt(
+          "CheckSwitchPhase",
+          UiMode.CONFIRM,
+          () => {
+            this.game.setMode(UiMode.MESSAGE);
+            this.game.endPhase();
+          },
+          () => this.game.isCurrentPhase("CommandPhase") || this.game.isCurrentPhase("TurnInitPhase"),
+        );
+      }
     }
 
     await this.game.phaseInterceptor.to("CommandPhase");

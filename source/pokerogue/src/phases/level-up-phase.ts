@@ -4,6 +4,7 @@ import { settings } from "#app/global-settings-manager";
 import { getPokemonNameWithAffix } from "#app/messages";
 import { allMoves } from "#data/data-lists";
 import { awardProgressRibbons } from "#data/pokemon-marks";
+import { runLeavesClearRecords } from "#data/session-editor-flags"; // Local fork (2026-11-22)
 import { ExpNotification } from "#enums/exp-notification";
 import { LearnableMoveSource } from "#enums/learnable-move-source";
 import { getBaseLearnableMoveSource } from "#field/learnsets";
@@ -29,7 +30,8 @@ export class LevelUpPhase extends PlayerPartyMemberPokemonPhase {
   public override start(): void {
     super.start();
 
-    if (this.level > globalScene.gameData.gameStats.highestLevel) {
+    // Local fork (2026-11-22), review fix: nor a level of a run the Session Editor saved (session-editor-flags.ts)
+    if (this.level > globalScene.gameData.gameStats.highestLevel && runLeavesClearRecords()) {
       globalScene.gameData.gameStats.highestLevel = this.level;
     }
 

@@ -3,6 +3,7 @@ import { globalScene } from "#app/global-scene";
 import { SubstituteTag } from "#data/battler-tags";
 import { PokemonAnimType } from "#enums/pokemon-anim-type";
 import { SpeciesId } from "#enums/species-id";
+import { placeOverDoll, placeSubstituteDoll, placeUnderInTriple, sortFieldDepth } from "#field/battle-slot-layout";
 import type { Pokemon } from "#field/pokemon";
 import { BattlePhase } from "#phases/battle-phase";
 import Phaser from "phaser";
@@ -70,7 +71,8 @@ export class PokemonAnimPhase extends BattlePhase {
     };
 
     const [subSprite, subTintSprite] = [getSprite(), getSprite()];
-    const subScale = this.pokemon.getSpriteScale() * (this.pokemon.isPlayer() ? 0.5 : 1);
+    // Local fork (2026-11-27 night): at the size its Pokémon is drawn (P5's 0.75 for the player's side; as before elsewhere)
+    const subScale = this.pokemon.getFieldSpriteScale() * (this.pokemon.isPlayer() ? 0.5 : 1);
 
     subSprite //
       .setVisible(false)
@@ -80,7 +82,9 @@ export class PokemonAnimPhase extends BattlePhase {
       .setTintMode(Phaser.TintModes.FILL)
       .setScale(0.01);
 
-    if (this.pokemon.isPlayer()) {
+    // Local fork (2026-11-27), QA fix: in a triple battle the doll goes right beside its Pokémon (under the player's,
+    // over the enemy's) and the Pokémon keeps its slot's place in the draw order; single and double battles as before
+    if (!placeSubstituteDoll(this.pokemon, [subSprite, subTintSprite]) && this.pokemon.isPlayer()) {
       globalScene.field.bringToTop(this.pokemon);
     }
 
@@ -205,7 +209,9 @@ export class PokemonAnimPhase extends BattlePhase {
     };
 
     const subTintSprite = getSprite();
-    const subScale = this.pokemon.getSpriteScale() * (this.pokemon.isPlayer() ? 0.5 : 1);
+    // Local fork (2026-11-27), QA fix: a triple battle's flash goes right above the doll, not over the whole field
+    placeOverDoll(subSprite, [subTintSprite]);
+    const subScale = this.pokemon.getFieldSpriteScale() * (this.pokemon.isPlayer() ? 0.5 : 1); // Local fork (11-27 night)
     subTintSprite //
       .setAlpha(0)
       .setTint(0xffffff)
@@ -260,7 +266,11 @@ export class PokemonAnimPhase extends BattlePhase {
       this.end();
       return;
     }
-    const dondozo = this.pokemon.getAlly();
+    // Local fork (2026-11-27): the Dondozo this Tatsugiri commands, in any ally slot (its COMMANDED tag is added right
+    // after this phase is queued); a free Dondozo ally otherwise. A double battle's one ally, as before
+    const dondozo =
+      this.pokemon.getCommandedDondozo()
+      ?? this.pokemon.getFieldAllies().find(p => p.species?.speciesId === SpeciesId.DONDOZO);
 
     if (dondozo?.species?.speciesId !== SpeciesId.DONDOZO) {
       this.end();
@@ -283,7 +293,9 @@ export class PokemonAnimPhase extends BattlePhase {
         sprite.setRenderNodeData(
           globalScene.spriteSubmitter,
           k,
-          this.pokemon.getSprite().setRenderNodeData[globalScene.spriteSubmitter.name][k],
+          // Local fork (2026-11-28), review fix: the source sprite's render data (`renderNodeData`, as battle-anims.ts reads
+          // it); `setRenderNodeData[...]` read a property of the setter function, which threw and stopped the battle
+          this.pokemon.getSprite().renderNodeData[globalScene.spriteSubmitter.name][k],
         ),
       );
       sprite
@@ -298,6 +310,10 @@ export class PokemonAnimPhase extends BattlePhase {
     };
 
     const sourceSprite = getSourceSprite();
+    // Local fork (2026-11-27 night): the Commander sprites at their side's drawn size (P5's 0.75 for the player's side
+    // of a triple battle with only player giants; 1 everywhere else, so the sizes are as before)
+    const tatsugiriSize = this.pokemon.getFieldDisplayScale();
+    sourceSprite.setScale(tatsugiriSize);
 
     this.pokemon.setVisible(false);
 
@@ -309,7 +325,7 @@ export class PokemonAnimPhase extends BattlePhase {
     globalScene.tweens.add({
       targets: sourceSprite,
       duration: 375,
-      scale: 0.5,
+      scale: 0.5 * tatsugiriSize,
       x: {
         value: tatsugiriX + (dondozoFpOffset[0] - sourceFpOffset[0]) / 2,
         ease: "Linear",
@@ -319,7 +335,11 @@ export class PokemonAnimPhase extends BattlePhase {
         ease: "Sine.easeOut",
       },
       onComplete: () => {
-        globalScene.field.bringToTop(dondozo);
+        // Local fork (2026-11-27 evening), D3 QA fix: in a triple battle the Tatsugiri goes under its Dondozo instead of
+        // the Dondozo going over everyone (which broke the slot order and put an enemy Dondozo over the player's side)
+        if (!placeUnderInTriple(dondozo, [sourceSprite])) {
+          globalScene.field.bringToTop(dondozo);
+        }
         globalScene.tweens.add({
           targets: sourceSprite,
           duration: 375,
@@ -333,9 +353,12 @@ export class PokemonAnimPhase extends BattlePhase {
               targets: dondozo,
               duration: 250,
               ease: "Sine.easeInOut",
-              scale: 0.85,
+              scale: 0.85 * dondozo.getFieldDisplayScale(),
               yoyo: true,
-              onComplete: () => this.end(),
+              onComplete: () => {
+                sortFieldDepth(); // Local fork (2026-11-27 evening): the triple field's slot order (nothing elsewhere)
+                this.end();
+              },
             });
           },
         });
@@ -343,10 +366,24 @@ export class PokemonAnimPhase extends BattlePhase {
     });
   }
 
+  /**
+   * Local fork (2026-11-27): the Tatsugiri that comes out of this Dondozo (its COMMANDED tag is already gone). In a
+   * double battle the one ally, as before; in a triple battle (the Triple Battle challenge) the hidden ally with
+   * Commander, else any active ally with Commander.
+   */
+  private getCommanderRemoveTatsugiri(): Pokemon | undefined {
+    const allies = this.pokemon.getFieldAllies();
+    if (allies.length <= 1) {
+      return allies[0];
+    }
+    const commanders = allies.filter(p => p.isActive(true) && p.hasAbilityWithAttr("CommanderAbAttr"));
+    return commanders.find(p => !p.visible) ?? commanders[0];
+  }
+
   private doCommanderRemoveAnim(): void {
     // Note: unlike the other Commander animation, this is played through the
     // Dondozo instead of the Tatsugiri.
-    const tatsugiri = this.pokemon.getAlly();
+    const tatsugiri = this.getCommanderRemoveTatsugiri();
     if (tatsugiri == null) {
       console.warn("Aborting COMMANDER_REMOVE anim: Tatsugiri is undefined");
       this.end();
@@ -377,21 +414,25 @@ export class PokemonAnimPhase extends BattlePhase {
     tatsuSprite.setScale(0.01);
 
     globalScene.field.add(tatsuSprite);
-    globalScene.field.bringToTop(this.pokemon);
+    // Local fork (2026-11-27 evening), D3 QA fix: in a triple battle the Tatsugiri comes out from under its Dondozo, which
+    // keeps its slot's place in the draw order (single and double battles bring the Dondozo to the top, as before)
+    if (!placeUnderInTriple(this.pokemon, [tatsuSprite])) {
+      globalScene.field.bringToTop(this.pokemon);
+    }
     tatsuSprite.setVisible(true);
 
     globalScene.tweens.add({
       targets: this.pokemon,
       duration: 250,
       ease: "Sine.easeInOut",
-      scale: 1.15,
+      scale: 1.15 * this.pokemon.getFieldDisplayScale(), // Local fork (2026-11-27 night): P5's 0.75 (1 elsewhere)
       yoyo: true,
       onComplete: () => {
         audioManager.playSound("battle_anims/PRSFX- Liquidation4.wav");
         globalScene.tweens.add({
           targets: tatsuSprite,
           duration: 500,
-          scale: 1,
+          scale: tatsugiri.getFieldDisplayScale(), // Local fork (2026-11-27 night): P5's 0.75 (1 elsewhere)
           x: { value: tatsugiri.x + tatsugiri.getSprite().x, ease: "Linear" },
           y: {
             value: tatsugiri.y + tatsugiri.getSprite().y,
@@ -400,6 +441,7 @@ export class PokemonAnimPhase extends BattlePhase {
           onComplete: () => {
             tatsugiri.setVisible(true);
             tatsuSprite.destroy();
+            sortFieldDepth(); // Local fork (2026-11-27 evening): the triple field's slot order (nothing elsewhere)
             this.end();
           },
         });

@@ -1,4 +1,5 @@
 import type { Phase } from "#app/phase";
+import type { BattlerIndex } from "#enums/battler-index";
 import type { MovePhaseTimingModifier } from "#enums/move-phase-timing-modifier";
 import type { Pokemon } from "#field/pokemon";
 import type { MovePhase } from "#phases/move-phase";
@@ -117,6 +118,16 @@ export class DynamicQueueManager {
    */
   public redirectMoves(removedPokemon: Pokemon, allyPokemon: Pokemon): void {
     this.getMovePhaseQueue().redirectMoves(removedPokemon, allyPokemon);
+  }
+
+  /**
+   * Local fork (2026-11-28): point the queued moves that target battler slot `from` at slot `to` (a Triple Battle's
+   * lone survivor changing slots mid-turn; see {@linkcode MovePhasePriorityQueue.remapTargets})
+   * @param from - The battler slot the moved Pokémon left
+   * @param to - The battler slot it now stands in
+   */
+  public remapMoveTargets(from: BattlerIndex, to: BattlerIndex): void {
+    this.getMovePhaseQueue().remapTargets(from, to);
   }
 
   /**

@@ -26,6 +26,7 @@ import { getLevelTotalExp } from "#data/exp";
 import { getStatusEffectDescriptor } from "#data/status-effect";
 import { TerrainType } from "#data/terrain";
 import { BattleStyle } from "#enums/battle-style";
+import { BattlerTagType } from "#enums/battler-tag-type";
 import { BerryType } from "#enums/berry-type";
 import { Button } from "#enums/buttons";
 import { Command } from "#enums/command";
@@ -103,26 +104,101 @@ export async function setHp(target: unknown, value: unknown): Promise<string> {
     return faint(target);
   }
   p.hp = hp;
+  // Local fork (2026-11-28), stage E fix: a boss's shields follow the HP set here, only down (damage breaks them, healing
+  // never gives one back), so the battle stays in a state the game can reach. HP 1 with two shields left made one hit
+  // break both and play the final boss's phase-two line twice (seen in play; the game itself never gets there)
+  if (p.isEnemy() && p.isBoss()) {
+    const index = p.getBossSegmentIndex();
+    if (index < p.bossSegmentIndex) {
+      p.bossSegmentIndex = index;
+      p.initBattleInfo();
+    }
+  }
   await p.updateInfo(true);
   return hpLine(p);
 }
 
+/** Local fork (2026-11-28): the words for "every foe on the field" in `faint` ("enemy" alone is E1, as in `setHp`) */
+const ALL_FOES_WORDS = new Set(["enemies", "foes", "all-enemies"]);
+
 /**
  * Faint a Pokémon the way indirect damage does: its HP drops to 0 and a faint is queued, which plays when the current
- * phase ends (in the command menu: once a command is chosen). "enemy" faints every enemy on the field.
+ * phase ends. A target names one Pokémon as in `setHp` ("enemy" is E1); "enemies" (the default) faints every foe on
+ * the field.
+ *
+ * Local fork (2026-11-28), stage E fix: during the commands of a turn (from the first command menu until every command
+ * is chosen) the faint waits for the turn to start and plays before any move. The game never has a fainted Pokémon on
+ * the field while commands are chosen: fainted in a command menu, P2 was still asked for its command, and with every
+ * foe down the rewards came before the turn's moves (which then hit the player's own side).
  */
-export function faint(target: unknown = "enemy"): string {
-  const list: Pokemon[] =
-    String(target).toLowerCase() === "enemy" || String(target).toLowerCase() === "enemies"
-      ? globalScene.getEnemyField().filter(p => p?.isOnField() && !p.isFainted())
-      : [resolvePokemon(target)];
+export function faint(target: unknown = "enemies"): string {
+  const list: Pokemon[] = ALL_FOES_WORDS.has(String(target).trim().toLowerCase())
+    ? globalScene.getEnemyField().filter(p => p?.isOnField() && !p.isFainted())
+    : [resolvePokemon(target)];
   if (list.length === 0) {
     throw new Error("nothing to faint");
+  }
+  const labels = list.map(pokemonLabel).join(", ");
+  if (beforeTurnStart(() => faintBeforeMoves(list))) {
+    return `${labels} faint${list.length > 1 ? "" : "s"} when this turn starts, before any move (asked during the commands)`;
   }
   for (const p of list) {
     p.damageAndUpdate(p.hp, { result: HitResult.INDIRECT, ignoreSegments: true });
   }
-  return `${list.map(pokemonLabel).join(", ")} HP 0; faints when ${globalScene.phaseManager.getCurrentPhase()?.phaseName ?? "this phase"} ends`;
+  return `${labels} HP 0; faints when ${globalScene.phaseManager.getCurrentPhase()?.phaseName ?? "this phase"} ends`;
+}
+
+/**
+ * Local fork (2026-11-28): run `fn` when this turn's TurnStartPhase starts (every command chosen, no move yet), or
+ * return false when no TurnStartPhase waits in the queue (not in the commands of a turn). The phase is the turn's own
+ * object, so a turn that never starts (a reload, the run ending) drops `fn` with it.
+ */
+function beforeTurnStart(fn: () => void): boolean {
+  // (the phase queue is private to the phase manager; the tool reads it)
+  const phase: any = (globalScene.phaseManager as any).phaseQueue?.find?.("TurnStartPhase");
+  if (!phase) {
+    return false;
+  }
+  if (!Array.isArray(phase.bridgeBeforeStart)) {
+    phase.bridgeBeforeStart = [];
+    const start = phase.start.bind(phase);
+    phase.start = () => {
+      for (const run of phase.bridgeBeforeStart.splice(0)) {
+        try {
+          run();
+        } catch (err) {
+          console.error("[bridge] before the turn start:", err);
+        }
+      }
+      start();
+    };
+  }
+  phase.bridgeBeforeStart.push(fn);
+  return true;
+}
+
+/**
+ * Local fork (2026-11-28): the deferred faint, as TurnStartPhase starts: HP 0 the way indirect damage does it, then
+ * the faints unshifted ahead of the turn's moves (which TurnStartPhase unshifts after them), so they play first, as
+ * after a KO by the turn's first move. A queued faint would run after the moves.
+ */
+function faintBeforeMoves(list: readonly Pokemon[]): void {
+  const down: Pokemon[] = [];
+  for (const p of list) {
+    if (!p.isOnField() || p.isFainted()) {
+      continue;
+    }
+    p.damageAndUpdate(p.hp, { result: HitResult.INDIRECT, ignoreSegments: true, ignoreFaintPhase: true });
+    if (p.isFainted()) {
+      down.push(p);
+    }
+  }
+  for (const p of down) {
+    // What `Pokemon.damage` does along with queueing the faint
+    p.destroySubstitute();
+    p.lapseTag(BattlerTagType.COMMANDED);
+    globalScene.phaseManager.unshiftNew("FaintPhase", p.getBattlerIndex(), true);
+  }
 }
 
 /** Full HP, no status, full PP: "party" (default), "all" (enemies too) or one target */
@@ -462,7 +538,66 @@ export function addEggs(
 
 // #endregion eggs
 
+// #region stats key
+
+/** Local fork (2026-11-27): whether the bridge holds the stats key down (`holdStatsKey(true)`) */
+let statsKeyHeld = false;
+
+/** Local fork (2026-11-27): whether the bridge holds the stats key down (look's header says so) */
+export function isStatsKeyHeld(): boolean {
+  return statsKeyHeld;
+}
+
+/**
+ * Local fork (2026-11-27): press (`true`) or release (`false`) the stats key the way the keyboard does (key down:
+ * `UiInputs.buttonGoToFilter(STATS)`, which in battle is `buttonStats(true)`; key up: `buttonStats(false)`). In battle
+ * the field Pokémon's info boxes show their stats layout while it is held (in a triple battle the strips expand to the
+ * double-size boxes). It stays held until released, so a shot or look can be taken in between.
+ */
+export function holdStatsKey(on: boolean): string {
+  const inputs: any = globalScene.uiInputs;
+  if (!inputs) {
+    throw new Error("the game has no inputs yet");
+  }
+  if (on) {
+    inputs.buttonGoToFilter(Button.STATS);
+  } else {
+    inputs.buttonStats(false);
+  }
+  statsKeyHeld = on;
+  const boxes = globalScene.currentBattle ? globalScene.getField().filter(p => p?.isActive(true)).length : 0;
+  return `stats key ${on ? "held" : "released"} (${boxes} info box${boxes === 1 ? "" : "es"} on the field) · ${modeName()}`;
+}
+
+/** Local fork (2026-11-27): forget the held stats key (a new run starts with it up) */
+export function forgetStatsKey(): void {
+  statsKeyHeld = false;
+}
+
+// #endregion stats key
+
 // #region windows
+
+/**
+ * Local fork (2026-11-27): the party screen in item-manage mode (the double / triple backgrounds have a "manage"
+ * variant): from the reward screen through its "아이템 이동" button (row 0, column 1), anywhere else as an overlay in
+ * MODIFIER_TRANSFER mode that moves no item and goes back when cancelled
+ */
+async function openPartyManage(): Promise<void> {
+  const ui = globalScene.ui;
+  if (ui.mode === UiMode.MODIFIER_SELECT) {
+    const h: any = ui.getHandler();
+    h.setRowCursor(0);
+    h.setCursor(1);
+    h.processInput(Button.ACTION);
+    return;
+  }
+  await ui.setOverlayMode(UiMode.PARTY, PartyUiMode.MODIFIER_TRANSFER, -1, (fromSlot: number) => {
+    if (fromSlot === 6) {
+      ui.revertMode();
+    }
+  });
+}
 
 /** Windows the main menu opens over itself */
 const OVER_MENU = new Set([
@@ -519,7 +654,11 @@ export async function openMenu(name: string, arg?: number | string): Promise<str
       break;
     case "PARTY":
     case "POKEMON":
-      if (ui.mode === UiMode.COMMAND) {
+      // Local fork (2026-11-27): PARTY:manage, the item-manage mode (PARTY:N, the screen for field slot N, is
+      // `openWindow` in bridge-scenario.ts: it goes to that slot's command menu first)
+      if (inner === "MANAGE") {
+        await openPartyManage();
+      } else if (ui.mode === UiMode.COMMAND) {
         await fromCommand(Command.POKEMON);
       } else {
         await ui.setOverlayMode(UiMode.PARTY, PartyUiMode.CHECK, -1, () => ui.revertMode());

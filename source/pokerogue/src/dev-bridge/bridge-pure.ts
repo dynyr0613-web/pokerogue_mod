@@ -5,7 +5,14 @@
  * 만드는데 사용할 도구"), so everything here aims at few round trips and short, plain text.
  *
  * Nothing here touches the game, so the unit tests (test/tests/custom/custom-dev-bridge-tools-1121.test.ts) use it as is.
+ *
+ * Local fork (2026-11-27): triple battles (the Triple Battle challenge, stage C of docs/더블_트리플_챌린지_계획_20261126.md):
+ * scenario `format` / `challenges` / `enemies` / `trainer` / `meOption`, targets and battler indexes for the third
+ * slot and the enemy's slots 3-5, `turn` words, the triple crops and look's slot lines. Tests:
+ * test/tests/custom/custom-dev-bridge-triple-1127.test.ts.
  */
+
+import { Challenges } from "#enums/challenges";
 
 // #region text and enums
 
@@ -91,19 +98,38 @@ export const CROP_REGIONS: Readonly<Record<string, Rect>> = Object.freeze({
   menu: [168, 56, 152, 124],
   top: [0, 0, GAME_WIDTH, 90],
   bottom: [0, 90, GAME_WIDTH, 90],
+  // Local fork (2026-11-27): the info boxes. "strips-*" are the triple battle's one-row strips as the survey placed them
+  // (docs/더블_트리플_조사_20261126.md, survey:triple-ui: enemy x 0-144 y 24-65, player x 176-320 y 90-131), with a few
+  // pixels around; "boxes-*" take in any format's boxes (the doubles' mini boxes, and strips expanded while the stats
+  // key is held)
+  "strips-enemy": [0, 20, 150, 48],
+  "strips-player": [170, 86, 150, 46],
+  "boxes-enemy": [0, 16, 168, 92],
+  "boxes-player": [160, 66, 160, 74],
+});
+
+/**
+ * Local fork (2026-11-27): the named crops that differ in a triple battle. The enemy's left slot stands at x ≈ 186, so
+ * "enemy" starts at 136 (the survey's [136, 0, 184, 104]); the others are the same as {@linkcode CROP_REGIONS}.
+ */
+export const TRIPLE_CROP_REGIONS: Readonly<Record<string, Rect>> = Object.freeze({
+  enemy: [136, 0, 184, 104],
 });
 
 /**
  * The rectangle a crop names, clamped to the screen: a name from {@linkcode CROP_REGIONS}, `[x, y, w, h]` in game
  * pixels, or "x,y,w,h". No crop is the whole screen.
+ * @param fieldSize - Local fork (2026-11-27): the battle's field size; 3 (a triple battle) takes a name from
+ * {@linkcode TRIPLE_CROP_REGIONS} first. 1 (the default) and 2 resolve as before.
  */
-export function resolveCrop(crop?: string | readonly number[] | null): Rect {
+export function resolveCrop(crop?: string | readonly number[] | null, fieldSize = 1): Rect {
   if (crop == null || crop === "") {
     return CROP_REGIONS.full;
   }
   let raw: readonly number[];
   if (typeof crop === "string") {
-    const named = CROP_REGIONS[crop.trim().toLowerCase()];
+    const key = crop.trim().toLowerCase();
+    const named = (fieldSize >= 3 ? TRIPLE_CROP_REGIONS[key] : undefined) ?? CROP_REGIONS[key];
     if (named) {
       return named;
     }
@@ -280,8 +306,11 @@ const BURST_KEYS = new Set([
   "js",
 ]);
 
-/** Check and complete the options of `burst()`; a move or JS can be given flat (`{move: 0}`) or as `action` */
-export function normalizeBurstOptions(raw: Record<string, unknown> = {}): BurstOptions {
+/**
+ * Check and complete the options of `burst()`; a move or JS can be given flat (`{move: 0}`) or as `action`
+ * @param fieldSize - Local fork (2026-11-27): the battle's field size, for the crop names ({@linkcode resolveCrop})
+ */
+export function normalizeBurstOptions(raw: Record<string, unknown> = {}, fieldSize = 1): BurstOptions {
   for (const key of Object.keys(raw)) {
     if (!BURST_KEYS.has(key)) {
       throw new Error(`unknown burst option "${key}" (${[...BURST_KEYS].join(", ")})`);
@@ -297,7 +326,7 @@ export function normalizeBurstOptions(raw: Record<string, unknown> = {}): BurstO
     }
     return Math.max(min, Math.min(max, Math.round(n)));
   };
-  const crop = resolveCrop(raw.crop as string | number[] | undefined);
+  const crop = resolveCrop(raw.crop as string | number[] | undefined, fieldSize);
   const cropName = typeof raw.crop === "string" && CROP_REGIONS[raw.crop.toLowerCase()] ? raw.crop.toLowerCase() : "";
   const flatAction =
     raw.move != null || raw.js != null
@@ -311,7 +340,8 @@ export function normalizeBurstOptions(raw: Record<string, unknown> = {}): BurstO
     const move = actionRaw.move == null ? undefined : num(actionRaw.move, 0, 0, 3, "action.move");
     action = {
       ...(move == null ? {} : { move }),
-      ...(actionRaw.target == null ? {} : { target: Number(actionRaw.target) }),
+      // Local fork (2026-11-27): a battler index by number or name ("e3", "ENEMY_2"; parseBattlerIndex)
+      ...(actionRaw.target == null ? {} : { target: parseBattlerIndex(actionRaw.target) }),
       ...(actionRaw.style == null ? {} : { style: String(actionRaw.style) }),
       ...(actionRaw.item == null ? {} : { item: actionRaw.item as number | string }),
       ...(actionRaw.js == null ? {} : { js: String(actionRaw.js) }),
@@ -349,15 +379,20 @@ export function normalizeBurstOptions(raw: Record<string, unknown> = {}): BurstO
 
 export interface TargetRef {
   readonly side: "player" | "enemy";
-  /** A field slot (0, 1) or, with `party`, a party index */
+  /** A field slot (0, 1, 2) or, with `party`, a party index */
   readonly index: number;
   /** Whether `index` is a party index rather than a field slot */
   readonly party: boolean;
 }
 
+/** Local fork (2026-11-27): the field slots per side the engine has (three: the Triple Battle challenge) */
+export const SIDE_SLOTS = 3;
+
 /**
- * Where a helper acts: "player" / "player2" / "enemy" / "enemy2" (field slots), a number (the player's party index),
+ * Where a helper acts: "player" / "player2" / "player3" / "enemy" / "enemy2" / "enemy3" (field slots; also "p1"-"p3",
+ * "e1"-"e3"), "b:N" (battler index N: 0-2 the player's slots, 3-5 the enemy's), a number (the player's party index),
  * "party:N" / "enemy:N" (party indexes).
+ * Local fork (2026-11-27): the third slot of each side and battler indexes, for triple battles.
  */
 export function parseTarget(target: unknown): TargetRef {
   if (typeof target === "number" && Number.isInteger(target) && target >= 0) {
@@ -369,21 +404,80 @@ export function parseTarget(target: unknown): TargetRef {
   if (/^\d+$/.test(text)) {
     return { side: "player", index: Number(text), party: true };
   }
-  let m = /^(player|p|ally)([12])?$/.exec(text);
+  let m = /^(player|p|ally)([123])?$/.exec(text);
   if (m) {
-    return { side: "player", index: m[2] === "2" ? 1 : 0, party: false };
+    return { side: "player", index: m[2] ? Number(m[2]) - 1 : 0, party: false };
   }
-  m = /^(enemy|e|foe)([12])?$/.exec(text);
+  m = /^(enemy|e|foe)([123])?$/.exec(text);
   if (m) {
-    return { side: "enemy", index: m[2] === "2" ? 1 : 0, party: false };
+    return { side: "enemy", index: m[2] ? Number(m[2]) - 1 : 0, party: false };
   }
   m = /^(party|enemy)[:#](\d+)$/.exec(text);
   if (m) {
     return { side: m[1] === "party" ? "player" : "enemy", index: Number(m[2]), party: true };
   }
+  m = /^(?:b|battler)[:#]?(\d)$/.exec(text);
+  if (m && Number(m[1]) < 2 * SIDE_SLOTS) {
+    const battler = Number(m[1]);
+    return battler < SIDE_SLOTS
+      ? { side: "player", index: battler, party: false }
+      : { side: "enemy", index: battler - SIDE_SLOTS, party: false };
+  }
   throw new Error(
-    `unknown target "${String(target)}" (player, player2, enemy, enemy2, a party index, party:N, enemy:N)`,
+    `unknown target "${String(target)}" (player, player2, player3, enemy, enemy2, enemy3, b:N, a party index, party:N, enemy:N)`,
   );
+}
+
+/**
+ * Local fork (2026-11-27): a battler index (the six field slots: the player's 0-2, the enemy's 3-5) from a number or a
+ * name: "4", "e2", "enemy2", "ENEMY_2", "p3", "player3", "PLAYER_3", "player" (0), "enemy" (3).
+ */
+export function parseBattlerIndex(value: unknown): number {
+  if (typeof value === "number") {
+    if (Number.isInteger(value) && value >= 0 && value < 2 * SIDE_SLOTS) {
+      return value;
+    }
+    throw new Error(`battler index ${value} is not 0-5 (the player's 0-2, the enemy's 3-5)`);
+  }
+  const text = String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, "");
+  if (/^\d+$/.test(text)) {
+    return parseBattlerIndex(Number(text));
+  }
+  const m = /^(player|p|enemy|e)([123])?$/.exec(text);
+  if (!m) {
+    throw new Error(`unknown battler "${String(value)}" (0-5, p1-p3, e1-e3, player2, ENEMY_3 ...)`);
+  }
+  const slot = m[2] ? Number(m[2]) - 1 : 0;
+  return m[1].startsWith("p") ? slot : SIDE_SLOTS + slot;
+}
+
+/** Local fork (2026-11-27): one field slot's command in a `turn()` word */
+export type TurnWord =
+  | { readonly kind: "move"; readonly move: number; readonly target?: number }
+  | { readonly kind: "switch"; readonly party: number };
+
+/**
+ * Local fork (2026-11-27): a word of `turn()`, one field slot's command in order: "M" (move slot M, its default
+ * target), "M@T" (move M at battler T: "1@4", "0@e3"), "sw:N" / "switch:N" (send out party member N).
+ */
+export function parseTurnWord(word: string): TurnWord {
+  const text = String(word).trim();
+  const sw = /^(?:sw|switch)[:#]?(\d)$/i.exec(text);
+  if (sw) {
+    return { kind: "switch", party: Number(sw[1]) };
+  }
+  const mv = /^([0-3])(?:[@>](.+))?$/.exec(text);
+  if (mv) {
+    return {
+      kind: "move",
+      move: Number(mv[1]),
+      ...(mv[2] == null ? {} : { target: parseBattlerIndex(mv[2]) }),
+    };
+  }
+  throw new Error(`unknown turn word "${word}" (M, M@T such as 1@4 or 0@e3, sw:N)`);
 }
 
 /** The HP `value` asks for, out of `maxHp`: a number, "full" / "max", "50%" (at least 1 when above 0%) */
@@ -520,8 +614,8 @@ export interface ScenarioStarterSpec {
   readonly level?: number;
   readonly moves?: readonly (string | number)[];
   readonly items?: readonly ItemSpec[];
-  /** Ability slot 0-2 */
-  readonly ability?: number;
+  /** Ability slot 0-2, or (local fork, 2026-11-28) the name of an ability the species form has ("COMMANDER") */
+  readonly ability?: number | string;
   readonly passive?: boolean;
   /** Species of the line that use our passive table */
   readonly custom?: readonly (string | number)[];
@@ -543,6 +637,44 @@ export interface ScenarioEnemySpec {
   readonly shiny?: boolean;
   readonly nature?: string | number;
 }
+
+/**
+ * Local fork (2026-11-27): one enemy field slot of a scenario (`enemies`): the wild Pokémon or trainer party member
+ * made for that party index, in place of what the game would make (moves and items are given once the battle is up)
+ */
+export interface ScenarioEnemySlotSpec {
+  readonly species?: string | number;
+  readonly form?: string | number;
+  readonly level?: number;
+  readonly moves?: readonly (string | number)[];
+  readonly items?: readonly ItemSpec[];
+  /** Whether it is a boss (bars from `enemy.boss` / the wave) */
+  readonly boss?: boolean;
+}
+
+/** Local fork (2026-11-27): a challenge a scenario turns on (the run is then a Challenge run) */
+export interface ScenarioChallengeSpec {
+  /** A `Challenges` name ("TRIPLE_BATTLE") or id (101) */
+  readonly id: string | number;
+  /** 1 by default (0 = off) */
+  readonly value: number;
+  readonly severity?: number;
+}
+
+/** Local fork (2026-11-27): the trainer of a trainer battle (`RANDOM_TRAINER_OVERRIDE`) */
+export interface ScenarioTrainerSpec {
+  /** A `TrainerType` name ("ACE_TRAINER") or id */
+  readonly type: string | number;
+  /** A `TrainerVariant` name (DEFAULT / FEMALE / DOUBLE) or id */
+  readonly variant?: string | number;
+}
+
+/** Local fork (2026-11-27): the battle formats `format` takes and the challenge each one turns on */
+export const FORMAT_CHALLENGES: Readonly<Record<"single" | "double" | "triple", Challenges | null>> = Object.freeze({
+  single: null,
+  double: Challenges.DOUBLE_BATTLE,
+  triple: Challenges.TRIPLE_BATTLE,
+});
 
 export interface SettingsPatch {
   /** slow / normal (3) / fast / turbo (5) */
@@ -596,6 +728,20 @@ export interface ScenarioSpec {
   readonly restart?: "reload" | "soft";
   /** Keep the session's other overrides instead of starting from the defaults */
   readonly keepOverrides?: boolean;
+  /**
+   * Local fork (2026-11-27): "double" / "triple" turns on the Double (100) / Triple (101) Battle challenge, so every
+   * battle has that field size the way the game makes it (the run is a Challenge run); "single" none. A size word in
+   * `battleType` then gives way.
+   */
+  readonly format?: "single" | "double" | "triple";
+  /** Local fork (2026-11-27): the challenges turned on (`format`'s included); the run is then a Challenge run */
+  readonly challenges?: readonly ScenarioChallengeSpec[];
+  /** Local fork (2026-11-27): the enemy party member made for each index (0-2 are the field slots); null keeps one */
+  readonly enemies?: readonly (ScenarioEnemySlotSpec | null)[];
+  /** Local fork (2026-11-27): the trainer of a trainer battle (a pair comes as T/P/T in a triple battle) */
+  readonly trainer?: ScenarioTrainerSpec;
+  /** Local fork (2026-11-27): pick this option of the encounter at the first decision, then go on to the next one */
+  readonly meOption?: number;
 }
 
 const SCENARIO_KEYS = new Set([
@@ -621,10 +767,17 @@ const SCENARIO_KEYS = new Set([
   "js",
   "restart",
   "keepOverrides",
+  // Local fork (2026-11-27): triple battles
+  "format",
+  "challenges",
+  "enemies",
+  "trainer",
+  "meOption",
   // ignored: preset bookkeeping
   "desc",
   "base",
 ]);
+const ENEMY_SLOT_KEYS = new Set(["species", "form", "level", "moves", "items", "boss"]);
 const STARTER_KEYS = new Set([
   "species",
   "form",
@@ -724,13 +877,23 @@ function normalizeStarter(raw: unknown, index: number): ScenarioStarterSpec {
     ...(level == null ? {} : { level }),
     ...(moves ? { moves } : {}),
     ...(items ? { items } : {}),
-    ...(o.ability == null ? {} : { ability: Number(o.ability) }),
+    // Local fork (2026-11-28), review fix: a slot number, or an ability's name kept as given (Number() made it NaN)
+    ...(o.ability == null ? {} : { ability: starterAbilityValue(o.ability) }),
     ...(o.passive == null ? {} : { passive: !!o.passive }),
     ...(custom ? { custom } : {}),
     ...(o.nature == null ? {} : { nature: o.nature as string | number }),
     ...(o.shiny == null ? {} : { shiny: !!o.shiny }),
     ...(o.nickname == null ? {} : { nickname: String(o.nickname) }),
   };
+}
+
+/** A scenario starter's ability: a slot number (a numeric string too) or an ability's name (dev-bridge resolves it) */
+function starterAbilityValue(ability: unknown): string | number {
+  if (typeof ability === "number") {
+    return ability;
+  }
+  const text = String(ability).trim();
+  return /^\d+$/.test(text) ? Number(text) : text;
 }
 
 function formValue(form: unknown): string | number {
@@ -786,6 +949,138 @@ function normalizeEnemy(raw: unknown): ScenarioEnemySpec {
   };
 }
 
+/** Local fork (2026-11-27): "ace trainer" / "Ace-Trainer" as the enum key ACE_TRAINER */
+function upperKey(text: string): string {
+  return text
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+}
+
+/** Local fork (2026-11-27): one entry of `enemies`: a species name ("BLISSEY", "ROTOM:wash"), an object, or null */
+function normalizeEnemySlot(raw: unknown, index: number): ScenarioEnemySlotSpec | null {
+  if (raw == null) {
+    return null;
+  }
+  if (typeof raw === "string" || typeof raw === "number") {
+    return normalizeEnemySlot({ species: raw }, index);
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`enemies[${index}] must be a species name, an object or null`);
+  }
+  const o = raw as Record<string, unknown>;
+  checkKeys(o, ENEMY_SLOT_KEYS, `enemies[${index}]`);
+  let species = o.species as string | number | undefined;
+  let form = o.form == null ? undefined : formValue(o.form);
+  if (typeof species === "string" && species.includes(":") && form == null) {
+    const [s, f] = species.split(":");
+    species = s.trim();
+    form = formValue(f);
+  }
+  if (form != null && species == null) {
+    throw new Error(`enemies[${index}].form needs a species`);
+  }
+  const moves = listOf(o.moves, `enemies[${index}] moves`);
+  if (moves && moves.length > 4) {
+    throw new Error(`enemies[${index}] has more than 4 moves`);
+  }
+  const level = optionalLevel(o.level, `enemies[${index}] level`);
+  const items = itemsOf(o.items);
+  return {
+    ...(species == null ? {} : { species }),
+    ...(form == null ? {} : { form }),
+    ...(level == null ? {} : { level }),
+    ...(moves ? { moves } : {}),
+    ...(items ? { items } : {}),
+    ...(o.boss == null ? {} : { boss: !!o.boss }),
+  };
+}
+
+/**
+ * Local fork (2026-11-27): the challenges of a scenario: a name or id ("TRIPLE_BATTLE", 101), a list of those or of
+ * `{ id, value, severity }`, or `{ NAME: value }`. Names are upper-cased; they are checked when the game reads them.
+ */
+function normalizeChallenges(raw: unknown): ScenarioChallengeSpec[] {
+  const one = (id: unknown, value: unknown = 1, severity?: unknown): ScenarioChallengeSpec => {
+    if (typeof id !== "string" && typeof id !== "number") {
+      throw new Error(`a challenge is a name or an id, not ${JSON.stringify(id)}`);
+    }
+    const v = Number(value);
+    if (!Number.isInteger(v) || v < 0) {
+      throw new Error(`challenge ${id}: the value is a whole number from 0`);
+    }
+    const name = typeof id === "string" && /^\d+$/.test(id.trim()) ? Number(id) : id;
+    return {
+      id: typeof name === "string" ? upperKey(name) : name,
+      value: v,
+      ...(severity == null ? {} : { severity: Number(severity) }),
+    };
+  };
+  if (raw == null) {
+    return [];
+  }
+  if (Array.isArray(raw)) {
+    return raw.map(c => {
+      if (c && typeof c === "object") {
+        const { id, value, severity } = c as Record<string, unknown>;
+        return one(id, value, severity);
+      }
+      return one(c);
+    });
+  }
+  if (typeof raw === "object") {
+    return Object.entries(raw as Record<string, unknown>).map(([id, value]) => one(id, value));
+  }
+  return [one(raw)];
+}
+
+/** Local fork (2026-11-27): the `Challenges` id of a scenario challenge entry, `undefined` for an unknown name */
+export function challengeIdOf(id: string | number): number | undefined {
+  if (typeof id === "number") {
+    return id;
+  }
+  const value = (Challenges as unknown as Record<string, unknown>)[id];
+  return typeof value === "number" ? value : undefined;
+}
+
+/**
+ * Local fork (2026-11-27): the field size a scenario's challenges ask for (the Double Battle challenge 2, the Triple
+ * Battle challenge 3), 1 when none of them is on
+ */
+export function scenarioChallengeFieldSize(spec: Pick<ScenarioSpec, "challenges">): number {
+  let size = 1;
+  for (const c of spec.challenges ?? []) {
+    const id = challengeIdOf(c.id);
+    if (c.value !== 0 && id === Challenges.TRIPLE_BATTLE) {
+      size = 3;
+    } else if (c.value !== 0 && id === Challenges.DOUBLE_BATTLE) {
+      size = Math.max(size, 2);
+    }
+  }
+  return size;
+}
+
+/** Local fork (2026-11-27): `trainer`: a type name or id, or `{ type, variant }` */
+function normalizeTrainer(raw: unknown): ScenarioTrainerSpec {
+  if (typeof raw === "string" || typeof raw === "number") {
+    return { type: typeof raw === "string" ? upperKey(raw) : raw };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error('trainer is a trainer type name, or {type, variant} (e.g. {"type": "ACE_TRAINER"})');
+  }
+  const o = raw as Record<string, unknown>;
+  checkKeys(o, new Set(["type", "variant"]), "trainer");
+  if (typeof o.type !== "string" && typeof o.type !== "number") {
+    throw new Error("trainer needs a type");
+  }
+  return {
+    ...normalizeTrainer(o.type),
+    ...(o.variant == null
+      ? {}
+      : { variant: typeof o.variant === "string" ? o.variant.trim().toUpperCase() : (o.variant as number) }),
+  };
+}
+
 /** Check a scenario spec (from a preset or JSON) and fill in the defaults; names stay names until the game reads them */
 export function normalizeScenarioSpec(raw: unknown): ScenarioSpec {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -814,10 +1109,50 @@ export function normalizeScenarioSpec(raw: unknown): ScenarioSpec {
     for (const token of String(o.battleType)
       .toLowerCase()
       .split(/[\s+,/]+/)) {
-      if (!["wild", "trainer", "single", "double", ""].includes(token)) {
-        throw new Error(`battleType takes wild / trainer and single / double, not "${token}"`);
+      // Local fork (2026-11-27): "triple" (the engine's test override; the Triple Battle challenge is `format: "triple"`)
+      if (!["wild", "trainer", "single", "double", "triple", ""].includes(token)) {
+        throw new Error(`battleType takes wild / trainer and single / double / triple, not "${token}"`);
       }
     }
+  }
+  // Local fork (2026-11-27): the battle format, the challenges, the enemy slots, the trainer, the encounter option
+  let format: ScenarioSpec["format"];
+  if (o.format != null) {
+    const f = String(o.format).trim().toLowerCase();
+    if (!Object.hasOwn(FORMAT_CHALLENGES, f)) {
+      throw new Error(`format is single, double or triple, not "${String(o.format)}"`);
+    }
+    format = f as ScenarioSpec["format"];
+  }
+  const challenges = normalizeChallenges(o.challenges);
+  const formatChallenge = format == null ? null : FORMAT_CHALLENGES[format];
+  const formatIds = new Set<number>([Challenges.DOUBLE_BATTLE, Challenges.TRIPLE_BATTLE]);
+  const listedFormat = challenges.find(c => c.value !== 0 && formatIds.has(challengeIdOf(c.id) ?? -1));
+  if (format != null && listedFormat && challengeIdOf(listedFormat.id) !== formatChallenge) {
+    throw new Error(`format ${format} and challenge ${listedFormat.id} ask for different battle formats`);
+  }
+  if (formatChallenge != null && !listedFormat) {
+    challenges.push({ id: Challenges[formatChallenge], value: 1 });
+  }
+  if (challenges.length > 0 && o.mode != null && String(o.mode).toUpperCase() !== "CHALLENGE") {
+    throw new Error(`challenges (and format double / triple) need mode CHALLENGE, not ${String(o.mode)}`);
+  }
+  let enemiesRaw: unknown[] | undefined;
+  if (o.enemies != null) {
+    enemiesRaw = Array.isArray(o.enemies) ? o.enemies : [o.enemies];
+  }
+  if (enemiesRaw && enemiesRaw.length > 6) {
+    throw new Error("enemies takes at most 6 entries (party indexes 0-5)");
+  }
+  const enemies = enemiesRaw?.map(normalizeEnemySlot);
+  const trainer = o.trainer == null ? undefined : normalizeTrainer(o.trainer);
+  if (trainer && /\bwild\b/i.test(String(o.battleType ?? ""))) {
+    throw new Error("trainer needs a trainer battle, not battleType wild");
+  }
+  const defaultMode = challenges.length > 0 ? "CHALLENGE" : "CLASSIC";
+  const meOption = o.meOption == null ? undefined : Number(o.meOption);
+  if (meOption != null && (!Number.isInteger(meOption) || meOption < 0 || meOption > 5)) {
+    throw new Error("meOption is the encounter option's index, 0 to 5");
   }
   const eggs = o.eggs == null ? undefined : Number(o.eggs);
   if (eggs != null && (!Number.isInteger(eggs) || eggs < 0 || eggs > 999)) {
@@ -840,7 +1175,7 @@ export function normalizeScenarioSpec(raw: unknown): ScenarioSpec {
     parseUntil(o.stopAt);
   }
   return {
-    mode: o.mode == null ? "CLASSIC" : String(o.mode).toUpperCase(),
+    mode: o.mode == null ? defaultMode : String(o.mode).toUpperCase(),
     starters,
     ...(level == null ? {} : { level }),
     ...(o.enemy == null ? {} : { enemy: normalizeEnemy(o.enemy) }),
@@ -861,6 +1196,11 @@ export function normalizeScenarioSpec(raw: unknown): ScenarioSpec {
     ...(o.js == null ? {} : { js: String(o.js) }),
     ...(o.restart == null ? {} : { restart: o.restart as "reload" | "soft" }),
     ...(o.keepOverrides == null ? {} : { keepOverrides: !!o.keepOverrides }),
+    ...(format == null ? {} : { format }),
+    ...(challenges.length > 0 ? { challenges } : {}),
+    ...(enemies ? { enemies } : {}),
+    ...(trainer ? { trainer } : {}),
+    ...(meOption == null ? {} : { meOption }),
   };
 }
 
@@ -893,11 +1233,26 @@ export function scenarioOverrides(spec: ScenarioSpec): Record<string, unknown> {
   }
   // One Pokémon a side unless asked: a 3-starter party otherwise rolls doubles now and then
   const tokens = (spec.battleType ?? "").split(/[\s+,/]+/);
-  out.FIELD_SIZE_OVERRIDE = tokens.includes("double") ? "double" : "single";
+  if (scenarioChallengeFieldSize(spec) >= 2) {
+    // Local fork (2026-11-27): the Double / Triple Battle challenge decides every battle's size, as in the game (the
+    // test override would win over it); a size word in battleType gives way
+    out.FIELD_SIZE_OVERRIDE = null;
+  } else if (tokens.includes("triple")) {
+    out.FIELD_SIZE_OVERRIDE = "triple";
+  } else {
+    out.FIELD_SIZE_OVERRIDE = tokens.includes("double") ? "double" : "single";
+  }
   if (tokens.includes("wild")) {
     out.BATTLE_TYPE_OVERRIDE = "WILD";
-  } else if (tokens.includes("trainer")) {
+  } else if (tokens.includes("trainer") || spec.trainer != null) {
     out.BATTLE_TYPE_OVERRIDE = "TRAINER";
+  }
+  if (spec.trainer != null) {
+    // Local fork (2026-11-27): names stay names here; `override()` turns them into the TrainerType / TrainerVariant
+    out.RANDOM_TRAINER_OVERRIDE = {
+      trainerType: spec.trainer.type,
+      ...(spec.trainer.variant == null ? {} : { trainerVariant: spec.trainer.variant }),
+    };
   }
   const enemy = spec.enemy;
   if (enemy) {
@@ -1000,11 +1355,61 @@ export interface LookWindow {
   readonly lines: readonly string[];
 }
 
+/**
+ * Local fork (2026-11-27): one of the six field slots (`getField()`), as look's slot lines show it in double and
+ * triple battles
+ */
+export interface LookSlot {
+  /** The battler index: 0-2 the player's slots, 3-5 the enemy's */
+  readonly battlerIndex: number;
+  /** "P1"-"P3" / "E1"-"E3" */
+  readonly label: string;
+  /** The field index on its side (0-2) */
+  readonly fieldIndex: number;
+  /** The Pokémon's name; none for an empty slot */
+  readonly name?: string;
+  /** Its `FieldPosition` name (CENTER, LEFT, RIGHT, TRIPLE_LEFT ...) */
+  readonly position?: string;
+  /** Where its sprite stands (the container's x, y in game pixels: the feet, bottom-centre) */
+  readonly x?: number;
+  readonly y?: number;
+  readonly hp?: number;
+  readonly maxHp?: number;
+  /** "기절", "off field" ... */
+  readonly state?: string;
+  /**
+   * Its info box on screen (its right or left middle, as the container's origin): "box 310,97" (singles, doubles), in a
+   * triple battle "strip 312,97" (the one-row strip) or "opened 304,80" (the strip opened by the stats key); "... hidden"
+   */
+  readonly box?: string;
+}
+
+/** Local fork (2026-11-27): the battle format word of look's header: 트리플 (3), 더블 (2), 싱글 */
+export function fieldSizeLabel(fieldSize: number): string {
+  if (fieldSize >= 3) {
+    return "트리플";
+  }
+  return fieldSize === 2 ? "더블" : "싱글";
+}
+
+/** Local fork (2026-11-27): "[3] E1 f0 해피너스 TRIPLE_LEFT @186,74 HP 100% strip 144,31" or "[5] E3 f2 (empty)" */
+export function formatSlot(s: LookSlot): string {
+  const head = `[${s.battlerIndex}] ${s.label} f${s.fieldIndex}`;
+  if (s.name == null) {
+    return `${head} (empty)`;
+  }
+  const pct = s.maxHp ? Math.round(((s.hp ?? 0) / s.maxHp) * 1000) / 10 : 0;
+  const at = s.x == null || s.y == null ? "" : ` @${s.x},${s.y}`;
+  return `${head} ${s.name} ${s.position ?? "?"}${at} HP ${pct}%${s.state ? ` ${s.state}` : ""}${s.box ? ` ${s.box}` : ""}`;
+}
+
 /** Everything `look()` reports, before it becomes text */
 export interface LookView {
   /** Header facts in order, e.g. ["COMMAND", "CommandPhase", "wave 1", ...] */
   readonly header: readonly string[];
   readonly field: readonly LookPokemon[];
+  /** Local fork (2026-11-27): the six field slots, in double and triple battles */
+  readonly slots?: readonly LookSlot[];
   readonly bench?: readonly LookPokemon[];
   /** Weather, terrain, arena tags */
   readonly arena?: readonly string[];
@@ -1059,6 +1464,15 @@ export function formatLook(view: LookView): string {
   const lines: string[] = [view.header.join(" · ")];
   for (const p of view.field) {
     lines.push(formatPokemonLine(p));
+  }
+  // Local fork (2026-11-27): the field slots, one line per side
+  if (view.slots?.length) {
+    for (const side of ["P", "E"] as const) {
+      const own = view.slots.filter(s => s.label.startsWith(side));
+      if (own.length > 0) {
+        lines.push(`slots ${side}: ${own.map(formatSlot).join(" | ")}`);
+      }
+    }
   }
   if (view.bench?.length) {
     lines.push(

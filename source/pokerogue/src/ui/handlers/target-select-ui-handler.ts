@@ -3,6 +3,8 @@ import { SubstituteTag } from "#data/battler-tags";
 import { BattlerIndex } from "#enums/battler-index";
 import { Button } from "#enums/buttons";
 import type { MoveId } from "#enums/move-id";
+// Local fork (2026-11-27 evening): the target columns of the giant layouts
+import { emptySlotColumn, type TripleSlot, targetColumnOf } from "#field/battle-slot-layout";
 import type { Pokemon } from "#field/pokemon";
 import type { ModifierBar } from "#modifiers/modifier";
 import { getSlotMove } from "#moves/move-transform"; // Local fork (2026-11-16): Z / Max moves
@@ -10,13 +12,41 @@ import { getMoveTargets } from "#moves/move-utils";
 import type { TargetSelectCallback } from "#types/ui-types";
 import { UiHandler } from "#ui/ui-handler";
 import { fixedInt } from "#utils/common";
+import { fieldIndexOf, isEnemyBattlerIndex, isPlayerBattlerIndex } from "#utils/pokemon-utils";
+
+/**
+ * Local fork (2026-11-27): whether the battle runs three Pokémon per side (the Triple Battle challenge); the target
+ * cursor's up / down only change there, single and double battles keep their moves
+ */
+function isTripleTargetField(): boolean {
+  return globalScene.currentBattle?.getBattlerCount() === 3;
+}
+
+/**
+ * Local fork (2026-11-27): the column of a battler slot for the triple battle's up / down: in the plain triple the x
+ * offset of the Pokémon's spot (`Pokemon.getFieldPositionOffset`, so a lone Pokémon moved to the centre counts as the
+ * middle), or for an empty slot the spot of its field index (left, centre, right). In a giant layout (P5 / D3, 11-27
+ * night) the slot itself: the feet tables and G-Max corrections move the two sides' spots apart unevenly, so by x up
+ * from P2 went to E1 and E3 could not be reached (battle-slot-layout.ts `targetColumnOf`).
+ * @param index - The battler slot
+ */
+export function getTargetColumnX(index: BattlerIndex | number): number {
+  const pokemon = globalScene.getField()[index];
+  if (pokemon != null) {
+    return targetColumnOf(pokemon);
+  }
+  return emptySlotColumn(fieldIndexOf(index) as TripleSlot, isPlayerBattlerIndex(index));
+}
 
 export class TargetSelectUiHandler extends UiHandler {
   private fieldIndex: number;
   private move: MoveId;
   private targetSelectCallback: TargetSelectCallback;
-  private cursor0: number; // associated with BattlerIndex.PLAYER
-  private cursor1: number; // associated with BattlerIndex.PLAYER_2
+  /**
+   * The target each of the player's field slots chose last (index = field index). Local fork (2026-11-27): one per slot,
+   * three in a triple battle (it was `cursor0` / `cursor1` for `PLAYER` / `PLAYER_2`).
+   */
+  private readonly lastCursors: (number | undefined)[] = [];
 
   private isMultipleTargets = false;
   private targets: BattlerIndex[];
@@ -65,10 +95,9 @@ export class TargetSelectUiHandler extends UiHandler {
       return true;
     }
 
-    if (this.fieldIndex === BattlerIndex.PLAYER) {
-      this.resetCursor(this.cursor0, user);
-    } else if (this.fieldIndex === BattlerIndex.PLAYER_2) {
-      this.resetCursor(this.cursor1, user);
+    // Local fork (2026-11-27): any of the player's field slots (three in a triple battle)
+    if (isPlayerBattlerIndex(this.fieldIndex)) {
+      this.resetCursor(this.lastCursors[this.fieldIndex] as number, user);
     }
     return true;
   }
@@ -81,7 +110,8 @@ export class TargetSelectUiHandler extends UiHandler {
   resetCursor(cursorN: number, user: Pokemon): void {
     if (
       cursorN != null
-      && ([BattlerIndex.PLAYER, BattlerIndex.PLAYER_2].includes(cursorN) || user.summonData.waveTurnCount === 1)
+      // Local fork (2026-11-27): any of the player's slots is an ally (three in a triple battle)
+      && (isPlayerBattlerIndex(cursorN) || user.summonData.waveTurnCount === 1)
     ) {
       // Reset cursor on the first turn of a fight or if an ally was targeted last turn
       cursorN = -1;
@@ -98,37 +128,58 @@ export class TargetSelectUiHandler extends UiHandler {
       const targetIndexes: BattlerIndex[] = this.isMultipleTargets ? this.targets : [this.cursor];
       this.targetSelectCallback(button === Button.ACTION ? targetIndexes : []);
       success = true;
-      if (this.fieldIndex === BattlerIndex.PLAYER) {
-        if (this.cursor0 == null || this.cursor0 !== this.cursor) {
-          this.cursor0 = this.cursor;
-        }
-      } else if (this.fieldIndex === BattlerIndex.PLAYER_2 && (this.cursor1 == null || this.cursor1 !== this.cursor)) {
-        this.cursor1 = this.cursor;
+      // Local fork (2026-11-27): remembered per field slot (three in a triple battle)
+      if (isPlayerBattlerIndex(this.fieldIndex)) {
+        this.lastCursors[this.fieldIndex] = this.cursor;
       }
     } else if (this.isMultipleTargets) {
       success = false;
     } else {
       switch (button) {
+        // Local fork (2026-11-27): in a triple battle up / down go to the target on the other side that stands nearest
+        // to the cursor's column (getFacingTarget); single and double battles keep the first target of that side
         case Button.UP:
+          if (isTripleTargetField()) {
+            const next = this.cursor < BattlerIndex.ENEMY ? this.getFacingTarget(true) : undefined;
+            if (next != null) {
+              success = this.setCursor(next);
+            }
+            break;
+          }
           if (this.cursor < BattlerIndex.ENEMY && this.targets.findIndex(t => t >= BattlerIndex.ENEMY) > -1) {
             success = this.setCursor(this.targets.find(t => t >= BattlerIndex.ENEMY)!); // TODO: is the bang correct here?
           }
           break;
         case Button.DOWN:
+          if (isTripleTargetField()) {
+            const next = this.cursor >= BattlerIndex.ENEMY ? this.getFacingTarget(false) : undefined;
+            if (next != null) {
+              success = this.setCursor(next);
+            }
+            break;
+          }
           if (this.cursor >= BattlerIndex.ENEMY && this.targets.findIndex(t => t < BattlerIndex.ENEMY) > -1) {
             success = this.setCursor(this.targets.find(t => t < BattlerIndex.ENEMY)!); // TODO: is the bang correct here?
           }
           break;
-        case Button.LEFT:
-          if (this.cursor % 2 && this.targets.findIndex(t => t === this.cursor - 1) > -1) {
-            success = this.setCursor(this.cursor - 1);
+        // Local fork (2026-11-27): the nearest target on the same side with a lower / higher field index (BattlerIndex
+        // was renumbered: ENEMY = 3, so `% 2` no longer tells the slot); in a double battle that is the other slot, as
+        // before; in a triple battle one step left / right on that side, past a slot that is not a target (field index
+        // order is the screen's left-to-right order on both sides)
+        case Button.LEFT: {
+          const next = this.getSideNeighbour(-1);
+          if (next != null) {
+            success = this.setCursor(next);
           }
           break;
-        case Button.RIGHT:
-          if (!(this.cursor % 2) && this.targets.findIndex(t => t === this.cursor + 1) > -1) {
-            success = this.setCursor(this.cursor + 1);
+        }
+        case Button.RIGHT: {
+          const next = this.getSideNeighbour(1);
+          if (next != null) {
+            success = this.setCursor(next);
           }
           break;
+        }
       }
     }
 
@@ -137,6 +188,56 @@ export class TargetSelectUiHandler extends UiHandler {
     }
 
     return success;
+  }
+
+  /**
+   * Local fork (2026-11-27): the target on the cursor's side whose field index is the nearest one below (`step` -1) or
+   * above (`step` 1) the cursor's, `undefined` when there is none
+   */
+  private getSideNeighbour(step: -1 | 1): BattlerIndex | undefined {
+    const onEnemySide = isEnemyBattlerIndex(this.cursor);
+    const cursorField = fieldIndexOf(this.cursor);
+    let best: BattlerIndex | undefined;
+    for (const t of this.targets) {
+      if (isEnemyBattlerIndex(t) !== onEnemySide) {
+        continue;
+      }
+      const distance = (fieldIndexOf(t) - cursorField) * step;
+      if (distance > 0 && (best == null || distance < (fieldIndexOf(best) - cursorField) * step)) {
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Local fork (2026-11-27): triple battles (the Triple Battle challenge; plan docs/더블_트리플_챌린지_계획_20261126.md,
+   * survey "survey:triple-ui": "UP/DOWN goes to the other side's target with the nearest screen x"). The target on the
+   * enemy side (`toEnemySide`) or the player side whose column is nearest to the cursor's, `undefined` when that side
+   * has no target. The column is the spot's x offset from its side's centre (`getTargetColumnX`): the two sides stand
+   * apart on screen (every player Pokémon left of every enemy), so the raw screen x would always pick the same
+   * Pokémon; by column, left faces left, centre centre and right right, and a lone Pokémon moved to the centre faces
+   * the middle. A tie goes to the lower field index.
+   * @param toEnemySide - Whether to look on the enemy side (up) or the player side (down)
+   */
+  private getFacingTarget(toEnemySide: boolean): BattlerIndex | undefined {
+    const fromX = getTargetColumnX(this.cursor);
+    let best: BattlerIndex | undefined;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const t of this.targets) {
+      if (isEnemyBattlerIndex(t) !== toEnemySide) {
+        continue;
+      }
+      const distance = Math.abs(getTargetColumnX(t) - fromX);
+      if (
+        distance < bestDistance
+        || (distance === bestDistance && best != null && fieldIndexOf(t) < fieldIndexOf(best))
+      ) {
+        best = t;
+        bestDistance = distance;
+      }
+    }
+    return best;
   }
 
   setCursor(cursor: number): boolean {
@@ -181,6 +282,24 @@ export class TargetSelectUiHandler extends UiHandler {
     const targetsBattleInfo = this.targetsHighlighted.map(target => target.getBattleInfo());
 
     targetsBattleInfo.map(info => {
+      // Local fork (2026-11-27), review fix: a triple battle's strip changes its y and base y while it bobs (the stats
+      // key opens and closes it), so its bob reads the base y on every frame instead of the one it started from
+      if (info.getTripleSlot() != null) {
+        this.targetBattleInfoMoveTween.push(
+          globalScene.tweens.addCounter({
+            from: 0,
+            to: 1,
+            loop: -1,
+            duration: fixedInt(250),
+            ease: "Linear",
+            yoyo: true,
+            onUpdate: t => {
+              info.y = info.getBaseY() + (t.getValue() ?? 0);
+            },
+          }),
+        );
+        return;
+      }
       this.targetBattleInfoMoveTween.push(
         globalScene.tweens.add({
           targets: [info],

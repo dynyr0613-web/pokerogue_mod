@@ -30,7 +30,7 @@ export interface BurstDeps {
   game(): Phaser.Game;
   /** Save a PNG data URL as Bridge/shots/<name>.png; returns the path */
   saveShot(name: string, dataUrl: string): Promise<string>;
-  useMove(moveIndex: number, targetIndex?: number, style?: any, item?: number | string): Promise<string>;
+  useMove(moveIndex: number, targetIndex?: number | string, style?: any, item?: number | string): Promise<string>;
   evalCommand(code: string): Promise<unknown>;
 }
 
@@ -43,6 +43,11 @@ export function initBurstTools(d: BurstDeps): void {
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** Local fork (2026-11-27): the field size of the battle on screen (1 without one), for the crop names */
+function currentFieldSize(): number {
+  return globalScene?.currentBattle?.fieldSize ?? 1;
 }
 
 // #region animation hook
@@ -244,7 +249,8 @@ export async function burst(
   raw: Record<string, unknown> = {},
 ): Promise<string | Record<string, unknown>> {
   const { json, ...rest } = raw as Record<string, unknown> & { json?: boolean };
-  const opts = normalizeBurstOptions(rest);
+  // Local fork (2026-11-27): crop names by the battle's field size ("enemy" is wider in a triple battle)
+  const opts = normalizeBurstOptions(rest, currentFieldSize());
   const msgStart = lastMessageSeq();
   const animStart = animSeq;
   const t0 = performance.now();
@@ -354,7 +360,7 @@ export async function burst(
 
 /** One frame of `crop` (a name or [x, y, w, h] in game pixels) at `scale`, as a PNG data URL, after the next render */
 export async function cropShot(crop: string | number[], scale = 1): Promise<string> {
-  const rect = resolveCrop(crop);
+  const rect = resolveCrop(crop, currentFieldSize());
   const game = deps.game();
   const canvas = game.canvas;
   // The tile copied right after the next render, or null when no frame comes within 3 s

@@ -32,6 +32,26 @@ export class PositionalTagManager {
   }
 
   /**
+   * Local fork (2026-11-28), stage E review fix: swap the target slots of the pending tags between two battler slots,
+   * so they follow the two Pokémon when these swap slots mid-battle (a Triple Battle's lone survivor moving into party
+   * slot 0 and the fainted Pokémon there into its old slot). A swap rather than a move keeps at most one tag of a kind
+   * on each slot.
+   * @param a - One battler slot
+   * @param b - The other battler slot
+   */
+  public swapTargets(a: BattlerIndex, b: BattlerIndex): void {
+    for (const tag of this.tags) {
+      // `targetIndex` is read-only to everything but this manager (see `PositionalTag`)
+      const mutable = tag as { targetIndex: BattlerIndex };
+      if (mutable.targetIndex === a) {
+        mutable.targetIndex = b;
+      } else if (mutable.targetIndex === b) {
+        mutable.targetIndex = a;
+      }
+    }
+  }
+
+  /**
    * Decrement turn counts of and trigger all pending {@linkcode PositionalTag}s on field.
    * @remarks
    * If multiple tags trigger simultaneously, they will activate in order of **initial creation**, regardless of current speed order.

@@ -5,6 +5,7 @@ import { activeOverrides } from "#app/overrides";
 import { ArenaTagSide } from "#enums/arena-tag-side";
 import { Stat } from "#enums/stat";
 import { StatusEffect } from "#enums/status-effect";
+import { followFieldInGiantLayout } from "#field/battle-slot-layout"; // Local fork (2026-11-28)
 import { FieldPhase } from "#phases/field-phase";
 import { NumberHolder } from "#utils/common";
 import { inSpeedOrder } from "#utils/speed-order-generator";
@@ -41,7 +42,13 @@ export class AttemptRunPhase extends FieldPhase {
         alpha: 0,
         duration: 250,
         ease: "Sine.easeIn",
-        onComplete: () => enemyField.forEach(enemyPokemon => enemyPokemon.destroy()),
+        onComplete: () => {
+          enemyField.forEach(enemyPokemon => enemyPokemon.destroy());
+          // Local fork (2026-11-28), review fix: a triple battle's giant layout follows the foes gone (D3 to the player's
+          // P5 or the plain triple) once they have faded, as after a faint or a catch, not after the next wave's slide;
+          // nothing outside a giant layout
+          followFieldInGiantLayout();
+        },
       });
 
       globalScene.clearEnemyHeldItemModifiers();

@@ -385,11 +385,18 @@ export class GameManager {
     );
   }
 
-  /** Faint all opponents currently on the field */
+  /**
+   * Faint all opponents currently on the field.
+   * Local fork (2026-11-27): the whole enemy field (three in a triple battle); in single and double battles the same
+   * party slots as before
+   */
   async doKillOpponents() {
-    await this.killPokemon(this.scene.currentBattle.enemyParty[0]);
-    if (this.scene.currentBattle.double) {
-      await this.killPokemon(this.scene.currentBattle.enemyParty[1]);
+    const count = this.scene.currentBattle.getBattlerCount();
+    for (let i = 0; i < count; i++) {
+      const enemy = this.scene.currentBattle.enemyParty[i];
+      if (i === 0 || enemy != null) {
+        await this.killPokemon(enemy);
+      }
     }
   }
 

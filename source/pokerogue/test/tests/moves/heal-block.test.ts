@@ -74,7 +74,8 @@ describe("Move - Heal Block", () => {
     game.override.battleStyle("double");
     await game.classicMode.startBattle(SpeciesId.BLISSEY, SpeciesId.SNORLAX);
 
-    const [blissey, snorlax, chansey] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [blissey, snorlax, , chansey] = game.scene.getField();
     snorlax.hp = 1;
     snorlax.addTag(BattlerTagType.HEAL_BLOCK);
     chansey.addTag(BattlerTagType.HEAL_BLOCK);

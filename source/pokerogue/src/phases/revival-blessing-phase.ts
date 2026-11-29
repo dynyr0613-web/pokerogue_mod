@@ -2,7 +2,7 @@ import { globalScene } from "#app/global-scene";
 import { PartyUiMode } from "#enums/party-ui-mode";
 import { SwitchType } from "#enums/switch-type";
 import { UiMode } from "#enums/ui-mode";
-import type { PlayerPokemon } from "#field/pokemon";
+import type { PlayerPokemon, Pokemon } from "#field/pokemon";
 import { BattlePhase } from "#phases/battle-phase";
 import type { PartyOption } from "#ui/party-ui-handler";
 import { PartyUiHandler } from "#ui/party-ui-handler";
@@ -43,8 +43,15 @@ export class RevivalBlessingPhase extends BattlePhase {
           );
 
           const allyPokemon = this.user.getAlly();
+          // Local fork (2026-11-27): a field slot is any slot below the field size (three in a triple battle)
+          const fieldSize = globalScene.currentBattle.getBattlerCount();
           if (globalScene.currentBattle.double && globalScene.getPlayerParty().length > 1 && allyPokemon != null) {
-            if (slotIndex <= 1) {
+            // In a triple battle the revived party Pokémon fills the first fainted field slot beside the user
+            let faintedAlly: Pokemon | undefined = allyPokemon.isFainted() ? allyPokemon : undefined;
+            if (fieldSize >= 3) {
+              faintedAlly = globalScene.getPlayerField().find(p => p !== this.user && p.isFainted());
+            }
+            if (slotIndex < fieldSize) {
               // Revived ally pokemon
               globalScene.phaseManager.unshiftNew(
                 "SwitchSummonPhase",
@@ -55,12 +62,12 @@ export class RevivalBlessingPhase extends BattlePhase {
                 true,
               );
               globalScene.phaseManager.unshiftNew("ToggleDoublePositionPhase", true);
-            } else if (allyPokemon.isFainted()) {
+            } else if (faintedAlly != null) {
               // Revived party pokemon, and ally pokemon is fainted
               globalScene.phaseManager.unshiftNew(
                 "SwitchSummonPhase",
                 SwitchType.SWITCH,
-                allyPokemon.getFieldIndex(),
+                faintedAlly.getFieldIndex(),
                 slotIndex,
                 false,
                 true,

@@ -140,11 +140,15 @@ export class AbilityBar extends Phaser.GameObjects.Container {
       this.legacyUiAbilityText.setX(textX);
     }
 
+    // Local fork (2026-11-27): by the number of Pokémon per side (the Triple Battle challenge's three); a triple battle
+    // keeps the double battle's places, which its one-row info strips leave clear (the player's bar ends at x 118 above
+    // y 109, left of the player's strips; the foe's starts at x 202 above y 67, right of the foes' strips)
+    const multi = globalScene.currentBattle.getBattlerCount() > 1;
     let y = baseY;
     if (this.player) {
-      y += globalScene.currentBattle.double ? 14 : 0;
+      y += multi ? 14 : 0;
     } else {
-      y -= globalScene.currentBattle.double ? 28 : 14;
+      y -= multi ? 28 : 14;
     }
 
     this.setY(y);

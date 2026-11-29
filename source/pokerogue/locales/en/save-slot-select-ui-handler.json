@@ -6,5 +6,6 @@
   "empty": "Empty",
   "renameRun": "Rename Run",
   "deleteRun": "Delete Run",
-  "deleteData": "Delete the data in the selected slot?"
+  "deleteData": "Delete the data in the selected slot?",
+  "sessionEditorEdited": "Edited"
 }

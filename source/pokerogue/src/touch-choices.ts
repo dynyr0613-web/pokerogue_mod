@@ -26,6 +26,7 @@ import { UiMode } from "#enums/ui-mode";
 import { getModifierTierTextTint } from "#ui/text";
 import { formatMoney } from "#utils/common";
 import { getPokemonTypeLocaleKey } from "#utils/i18n";
+import { fieldIndexOf, isEnemyBattlerIndex } from "#utils/pokemon-utils";
 import i18next from "i18next";
 
 /** One button of the panel. */
@@ -606,12 +607,19 @@ export class TouchChoicePanel {
       });
     } else {
       const cursor = h.getCursor();
+      // Local fork (2026-11-27), review fix: a triple battle's buttons say the field slot too ("상대 2", as the move
+      // table's headers number the foes), so three of one species can be told apart; single / double as before
+      const triple = (globalScene.currentBattle?.getBattlerCount() ?? 1) >= 3;
       for (const t of targets) {
         let side = own("ally");
-        if (t >= 2) {
+        // Local fork (2026-11-27): BattlerIndex was renumbered (ENEMY = 3, three slots per side)
+        if (isEnemyBattlerIndex(t)) {
           side = own("foe");
         } else if (t === h.fieldIndex) {
           side = own("self");
+        }
+        if (triple) {
+          side = `${side} ${fieldIndexOf(t) + 1}`;
         }
         choices.push({
           key: `t${t}`,

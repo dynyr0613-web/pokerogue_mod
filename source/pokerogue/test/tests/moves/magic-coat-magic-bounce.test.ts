@@ -60,7 +60,8 @@ describe("Moves - Reflecting effects", () => {
       game.move.use(MoveId.SPLASH, BattlerIndex.PLAYER_2);
       await game.toEndOfTurn();
 
-      const [feebas, milotic, karp1, karp2] = game.scene.getField();
+      // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+      const [feebas, milotic, , karp1, karp2] = game.scene.getField();
       expect(karp1).toHaveUsedMove({
         move: MoveId.GROWL,
         useMode: MoveUseMode.REFLECTED,

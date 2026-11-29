@@ -24,6 +24,11 @@ import type {
   SettingsUiItem,
   SettingUiItemOption,
 } from "#types/settings";
+import {
+  MOVE_WINDOW_STYLE_IDS,
+  MOVE_WINDOW_STYLE_LABEL_KEYS,
+  resolveMoveWindowStyleId,
+} from "#ui/move-window/move-window-style-ids";
 import i18next, { t } from "i18next";
 
 // #region Types
@@ -373,6 +378,22 @@ export const displaySettingUiItems: SettingsUiItem<DisplaySettingsKey>[] = [
       { value: TypeHints.ON, label: t("settings:on") },
       { value: TypeHints.HIGH_CONTRAST, label: t("settings:highContrast") },
     ],
+  },
+  // Local fork (2026-11-27): move window styles (the user, 11-27: "C+D에 2.0.0 포켓로그:오버클럭"). The look of the
+  // fight menu, from the next time it opens: 표 목록 (the default) / 클래식 (the 1.2.0 window). A saved value of the
+  // 11-27 trial builds (the old default, candidates A-E) shows as 표 목록, as the fight menu opens it
+  {
+    key: "moveWindowStyle",
+    label: t("settings:moveWindowStyle"),
+    options: MOVE_WINDOW_STYLE_IDS.map(id => ({ value: id, label: t(MOVE_WINDOW_STYLE_LABEL_KEYS[id]) })),
+    resolveValue: resolveMoveWindowStyleId,
+  },
+  // Local fork (2026-11-27): 기술 정보 카드 (candidate D, on by default, for both looks). Holding C opens a detail card
+  // above the fight menu instead of covering the move names; off = the info key as in 1.2.0
+  {
+    key: "moveDetailCard",
+    label: t("settings:moveDetailCard"),
+    options: useOnOffOptions(),
   },
   {
     key: "showBgmBar",

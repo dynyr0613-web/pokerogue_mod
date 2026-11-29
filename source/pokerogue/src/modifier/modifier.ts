@@ -2353,7 +2353,10 @@ export class PokemonNatureChangeModifier extends ConsumablePokemonModifier {
    */
   override apply(playerPokemon: PlayerPokemon): boolean {
     playerPokemon.setCustomNature(this.nature);
-    globalScene.gameData.unlockSpeciesNature(playerPokemon.species, this.nature);
+    // Local fork (2026-11-22): a Pokémon the Session Editor made or changed records nothing (session-editor-flags.ts)
+    if (!playerPokemon.sessionEditorEdited) {
+      globalScene.gameData.unlockSpeciesNature(playerPokemon.species, this.nature);
+    }
 
     return true;
   }

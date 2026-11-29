@@ -192,16 +192,24 @@ export function getBossBallBlockKey(pokeballType: PokeballType): string | null {
 }
 
 /**
+ * Local fork (2026-11-28), stage E review fix: the message for a ball thrown while `count` foes are out, or `null` for
+ * one. Two keep the message of before ("2마리 있어서"); three or more (a Triple Battle) have their own ("여러 마리").
+ * @param count - How many foes are active
+ */
+export function getMultiBallBlockKey(count: number): string | null {
+  if (count <= 1) {
+    return null;
+  }
+  return count > 2 ? "battle:noPokeballMultiTriple" : "battle:noPokeballMulti";
+}
+
+/**
  * Why a ball of `pokeballType` cannot be thrown now: the checks of `CommandPhase.handleBallCommand` in its order (the
  * field, then two foes at once, then a boss with bars left)
  * @returns The key of the message `CommandPhase` shows, or `null` when the ball may be thrown
  */
 export function getBallBlockKey(pokeballType: PokeballType): string | null {
-  return (
-    getBallFieldBlockKey()
-    ?? (getBallTargets().length > 1 ? "battle:noPokeballMulti" : null)
-    ?? getBossBallBlockKey(pokeballType)
-  );
+  return getBallFieldBlockKey() ?? getMultiBallBlockKey(getBallTargets().length) ?? getBossBallBlockKey(pokeballType);
 }
 
 /**

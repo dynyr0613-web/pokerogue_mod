@@ -252,7 +252,9 @@ export class BaseSettingsUiHandler extends MessageUiHandler {
     this.updateBindings();
 
     this.uiItems.forEach((uiItem, s) => {
-      const value = settings[this.category][uiItem.key];
+      // Local fork (2026-11-27): an item may show a saved value as another option (only shown, nothing is saved)
+      const saved = settings[this.category][uiItem.key];
+      const value = uiItem.resolveValue == null ? saved : uiItem.resolveValue(saved);
       let index = 0;
 
       if (value !== undefined) {

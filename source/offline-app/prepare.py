@@ -3,6 +3,7 @@
 Run before `npm run dist` (any Python 3 with Pillow; the ComfyUI embedded Python has it):
     D:/SpriteGen/comfyui/ComfyUI_windows_portable/python_embeded/python.exe -I D:/PokeRogueDev/offline-app/prepare.py
 """
+import fnmatch
 import json
 import shutil
 import subprocess
@@ -26,6 +27,31 @@ def git_files(repo: Path) -> list[str]:
         capture_output=True,
     ).stdout.decode("utf-8")
     return [f for f in out.split("\0") if f]
+
+
+# Local fork (2026-11-22): the session editor is personal only for now (the user: "1차는 개인용(공개 zip에서 뺌)"), its
+# source too: these fork files (matched case-insensitively against the path in pokerogue/, "*" spans folders) stay out
+# of the AGPL source zip, as its built files stay out of the edition zip (make_edition_zip.py PERSONAL_ONLY). The rest
+# still builds: vite.config.ts adds the editor page only where editor.html is. Keep the same as sync_repo.py.
+# 2026-11-28 (2.0.0, stage E review): the recipes of the Triple Battle challenge's own UI images (the one-row info strips
+# pbinfo_*_strip*.png and the party screen backgrounds party_bg_triple*.png, default and legacy themes), which cut and
+# paste the game's own images (no AI, no drawing); like tools/port/*.py they write into pokerogue/assets. Keep the same
+# as sync_repo.py TRIPLE_UI_RECIPES.
+TRIPLE_UI_RECIPES = ("make_strips.py", "make_party_bg.py")
+
+EDITOR_SOURCE = (
+    "editor.html",  # the page
+    "editor-*.html",  # any further editor page
+    "src/editor/*",  # its code
+    "src/@types/editor-catalog.ts",  # the catalog's shape
+    "test/editor-catalog/*",  # the catalog builder
+    "test/tests/custom/custom-*editor*.test.ts",  # its tests (custom-editor-catalog-1122, custom-session-editor-1122)
+)
+
+
+def editor_source(rel: str) -> bool:
+    rel = rel.lower()
+    return any(fnmatch.fnmatchcase(rel, pattern) for pattern in EDITOR_SOURCE)
 
 
 def move_old_source_zips(keep: Path) -> None:
@@ -56,13 +82,18 @@ def make_source_zip() -> Path:
     skip_top = {"assets", "locales", "dist", "node_modules", "saves_import"}
     count = 0
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        left_out = 0
         for rel in git_files(FORK):
             top = rel.split("/", 1)[0]
             path = FORK / rel
             if top in skip_top or not path.is_file():
                 continue
+            if editor_source(rel):
+                left_out += 1
+                continue
             zf.write(path, f"pokerogue/{rel}")
             count += 1
+        print(f"source zip: {left_out} session editor files left out (personal only)")
         for rel in git_files(FORK / "locales"):
             path = FORK / "locales" / rel
             if path.is_file():
@@ -79,6 +110,10 @@ def make_source_zip() -> Path:
                 if path.is_file() and path.suffix in {".py", ".md"}:
                     zf.write(path, f"tools/port/{sub}/{path.name}")
                     count += 1
+        # 2026-11-28: the triple UI image recipes (TRIPLE_UI_RECIPES)
+        for name in TRIPLE_UI_RECIPES:
+            zf.write(TOOLS / "triple_ui" / name, f"tools/triple_ui/{name}")
+            count += 1
         # 2026-11-19: save-backup.js (the startup save backup main.js requires) is part of the wrapper too
         for name in ("main.js", "save-backup.js", "package.json", "prepare.py"):
             zf.write(APP / name, f"offline-app/{name}")
@@ -89,7 +124,7 @@ def make_source_zip() -> Path:
             "1. pokerogue/: pnpm install, then `pnpm exec vite build --mode app` (output: pokerogue/dist).\n"
             "   The game art and audio come from https://github.com/pagefaultgames/pokerogue-assets\n"
             "   (commit in pokerogue/.gitmodules + the submodule pointer); the fork's own extra images are\n"
-            "   written into that folder by tools/port/*.py.\n"
+            "   written into that folder by tools/port/*.py and tools/triple_ui/*.py (the Triple Battle UI images).\n"
             "2. offline-app/: npm install, python prepare.py, npm run dist (Electron + electron-builder).\n",
         )
     print(f"source zip: {target} ({count} files, {target.stat().st_size / 1e6:.1f} MB)")

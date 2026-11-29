@@ -18,6 +18,8 @@ import { transitionMysteryEncounterIntroVisuals } from "#mystery-encounters/enco
 import type { MysteryEncounterOption, OptionPhaseCallback } from "#mystery-encounters/mystery-encounter-option";
 import { SeenEncounterData } from "#mystery-encounters/mystery-encounter-save-data";
 import { randSeedItem } from "#utils/common";
+// Local fork (2026-11-27): the field summons of any field size
+import { queueEnemyFieldSummons, queueNewWavePlayerSummons, queuePlayerCheckSwitches } from "#utils/field-summon-utils";
 import { inSpeedOrder } from "#utils/speed-order-generator";
 import i18next from "i18next";
 
@@ -356,6 +358,14 @@ export class MysteryEncounterBattlePhase extends Phase {
       });
     }
 
+    // Local fork (2026-11-27): three wild Pokémon in a triple battle (the Triple Battle challenge)
+    if (enemyField.length >= 3) {
+      return i18next.t("battle:tripleWildAppeared", {
+        pokemonName1: getTitledName(enemyField[0], enemyField[0].name),
+        pokemonName2: getTitledName(enemyField[1], enemyField[1].name),
+        pokemonName3: getTitledName(enemyField[2], enemyField[2].name),
+      });
+    }
     return enemyField.length === 1
       ? i18next.t("battle:singleWildAppeared", {
           // Local fork (2026-11-17): with the title its mark gives it (pokemon-marks.ts)
@@ -377,11 +387,8 @@ export class MysteryEncounterBattlePhase extends Phase {
       if (encounterMode === MysteryEncounterMode.BOSS_BATTLE) {
         audioManager.playBgm();
       }
-      const availablePartyMembers = globalScene.getEnemyParty().filter(p => !p.isFainted()).length;
-      globalScene.phaseManager.unshiftNew("SummonPhase", 0, false);
-      if (globalScene.currentBattle.double && availablePartyMembers > 1) {
-        globalScene.phaseManager.unshiftNew("SummonPhase", 1, false);
-      }
+      // Local fork (2026-11-27): one summon per field slot the enemy has a Pokémon for, field-summon-utils.ts
+      queueEnemyFieldSummons();
 
       if (globalScene.currentBattle.mysteryEncounter?.hideBattleIntroMessage) {
         this.endBattleSetup();
@@ -397,11 +404,8 @@ export class MysteryEncounterBattlePhase extends Phase {
         globalScene.pbTrayEnemy.showPbTray(globalScene.getEnemyParty());
         const doTrainerSummon = () => {
           this.hideEnemyTrainer();
-          const availablePartyMembers = globalScene.getEnemyParty().filter(p => !p.isFainted()).length;
-          globalScene.phaseManager.unshiftNew("SummonPhase", 0, false);
-          if (globalScene.currentBattle.double && availablePartyMembers > 1) {
-            globalScene.phaseManager.unshiftNew("SummonPhase", 1, false);
-          }
+          // Local fork (2026-11-27): one summon per field slot, field-summon-utils.ts
+          queueEnemyFieldSummons();
           this.endBattleSetup();
         };
         if (globalScene.currentBattle.mysteryEncounter?.hideBattleIntroMessage) {
@@ -459,37 +463,16 @@ export class MysteryEncounterBattlePhase extends Phase {
       }
     }
 
-    const availablePartyMembers = globalScene.getPlayerParty().filter(p => p.isAllowedInBattle());
-
-    if (!availablePartyMembers[0].isOnField()) {
-      globalScene.phaseManager.pushNew("SummonPhase", 0);
-    }
-
-    if (globalScene.currentBattle.double) {
-      if (availablePartyMembers.length > 1) {
-        globalScene.phaseManager.pushNew("ToggleDoublePositionPhase", true);
-        if (!availablePartyMembers[1].isOnField()) {
-          globalScene.phaseManager.pushNew("SummonPhase", 1);
-        }
+    // Local fork (2026-11-27): the summons and "switch?" prompts of every field slot (three in a triple battle) from the
+    // shared helpers (field-summon-utils.ts), the same phases as before in single and double battles
+    queueNewWavePlayerSummons(() => {
+      for (const pokemon of inSpeedOrder(ArenaTagSide.PLAYER)) {
+        pokemon.lapseTag(BattlerTagType.COMMANDED);
       }
-    } else {
-      if (availablePartyMembers.length > 1 && availablePartyMembers[1].isOnField()) {
-        for (const pokemon of inSpeedOrder(ArenaTagSide.PLAYER)) {
-          pokemon.lapseTag(BattlerTagType.COMMANDED);
-        }
-        globalScene.phaseManager.pushNew("ReturnPhase", 1);
-      }
-      globalScene.phaseManager.pushNew("ToggleDoublePositionPhase", false);
-    }
+    });
 
     if (encounterMode !== MysteryEncounterMode.TRAINER_BATTLE && !this.disableSwitch) {
-      const minPartySize = globalScene.currentBattle.double ? 2 : 1;
-      if (availablePartyMembers.length > minPartySize) {
-        globalScene.phaseManager.pushNew("CheckSwitchPhase", 0, globalScene.currentBattle.double);
-        if (globalScene.currentBattle.double) {
-          globalScene.phaseManager.pushNew("CheckSwitchPhase", 1, globalScene.currentBattle.double);
-        }
-      }
+      queuePlayerCheckSwitches("spare");
     }
 
     globalScene.phaseManager.pushNew("InitEncounterPhase");

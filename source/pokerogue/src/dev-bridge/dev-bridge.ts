@@ -17,18 +17,29 @@
 import type { Battle } from "#app/battle";
 import { burst, cropShot, initBurstTools } from "#app/dev-bridge/bridge-burst";
 import { buildLookView, look, recordMessage } from "#app/dev-bridge/bridge-look";
-import { clean, enumByName, nameOf, type SettingsPatch } from "#app/dev-bridge/bridge-pure";
+import {
+  clean,
+  enumByName,
+  enumValue,
+  nameOf,
+  parseBattlerIndex,
+  type SettingsPatch,
+} from "#app/dev-bridge/bridge-pure";
 import { resolveMove, resolveNature, resolveSpecies } from "#app/dev-bridge/bridge-resolve";
 import {
   advance,
+  commandSlot,
   initScenarioTools,
+  nextAdvanceStep,
   nextWave,
+  openWindow,
   pendingScenarios,
   resetOverrides,
   resumePendingScenario,
   scenario,
   scenarioResult,
   snapshotOverrides,
+  turn,
 } from "#app/dev-bridge/bridge-scenario";
 import {
   addEggs,
@@ -36,8 +47,9 @@ import {
   faint,
   giveItem,
   heal,
+  holdStatsKey,
+  isStatsKeyHeld,
   loadMovesAnims,
-  openMenu,
   setHp,
   setLevel,
   setMoves,
@@ -54,12 +66,16 @@ import { activeOverrides } from "#app/overrides";
 import { Tutorial } from "#app/tutorial";
 import { speciesEggMoves } from "#balance/egg-moves";
 import { STARTING_WAVE } from "#balance/misc";
+import { allChallenges } from "#data/challenge";
 import { allAbilities } from "#data/data-lists";
 import { TerrainType } from "#data/terrain";
 import { AbilityId } from "#enums/ability-id";
 import { BattleType } from "#enums/battle-type";
+import { BattlerIndex } from "#enums/battler-index";
 import { BiomeId } from "#enums/biome-id";
 import { Button } from "#enums/buttons";
+import { Challenges } from "#enums/challenges";
+import { Command } from "#enums/command";
 import { DexAttr } from "#enums/dex-attr";
 import { ExpGainsSpeed } from "#enums/exp-gains-speed";
 import { GameModes } from "#enums/game-modes";
@@ -75,6 +91,8 @@ import { PokemonType } from "#enums/pokemon-type";
 import { SpeciesId } from "#enums/species-id";
 import { StatusEffect } from "#enums/status-effect";
 import { TimeOfDay } from "#enums/time-of-day";
+import { TrainerType } from "#enums/trainer-type";
+import { TrainerVariant } from "#enums/trainer-variant";
 import { UiMode } from "#enums/ui-mode";
 import { WeatherType } from "#enums/weather-type";
 import type { Pokemon } from "#field/pokemon";
@@ -85,6 +103,7 @@ import { SelectStarterPhase } from "#phases/select-starter-phase";
 import type { Starter, StarterMoveset } from "#types/save-data";
 import type { StarterSpeciesId } from "#types/starter-species-id";
 import { MessageUiHandler } from "#ui/message-ui-handler";
+import { PartyOption } from "#ui/party-ui-handler";
 import { getStarterData, getStarterMoves } from "#ui/starter-select-ui-utils";
 
 const POLL_MS = 150;
@@ -436,11 +455,27 @@ async function saveShot(name: string | undefined, dataUrl: string): Promise<stri
  * Local fork (2026-11-21): `{crop, scale}` saves only a region ("field", "enemy", "player", "message", "menu", or
  * [x, y, w, h] in 320x180 game pixels), at game pixels times `scale` (default 1); without it, the full canvas as before.
  */
-async function shot(name?: string, opts: { crop?: string | number[]; scale?: number } = {}): Promise<string> {
-  if (opts.crop != null) {
-    return saveShot(name, await cropShot(opts.crop, opts.scale ?? 1));
+async function shot(
+  name?: string,
+  opts: { crop?: string | number[]; scale?: number; stats?: boolean } = {},
+): Promise<string> {
+  // Local fork (2026-11-27): `stats: true` holds the stats key while the shot is taken (the boxes' stats layout; triple
+  // strips expand), then lets go unless it was held before
+  const press = !!opts.stats && !isStatsKeyHeld();
+  if (press) {
+    holdStatsKey(true);
+    await sleep(500);
   }
-  return saveShot(name, await snapshot());
+  try {
+    if (opts.crop != null) {
+      return await saveShot(name, await cropShot(opts.crop, opts.scale ?? 1));
+    }
+    return await saveShot(name, await snapshot());
+  } finally {
+    if (press) {
+      holdStatsKey(false);
+    }
+  }
 }
 
 /** Keep writing the screen to Bridge/live.png every `ms` (0 stops) */
@@ -586,7 +621,11 @@ function newGame(mode: string | number = "CLASSIC"): string {
 
 interface StarterSpec {
   species: number | string;
-  ability?: number;
+  /**
+   * The ability slot (0 / 1 / 2 = hidden), or (local fork, 2026-11-28) an ability's name ("COMMANDER"), turned into the
+   * slot of the species form that has it; a name it does not have is an error (it used to pass as a slot and give any)
+   */
+  ability?: number | string;
   form?: number;
   nature?: number | string;
   /** Enable the passive (default true) */
@@ -601,6 +640,11 @@ interface StarterSpec {
 interface RunSpec {
   mode?: string | number;
   starters: StarterSpec[];
+  /**
+   * Local fork (2026-11-27): challenges to turn on, by `Challenges` id or name (`{ id: 101, value: 1 }` is the Triple
+   * Battle challenge), for a CHALLENGE run
+   */
+  challenges?: readonly { id: number | string; value?: number; severity?: number }[];
 }
 
 /**
@@ -636,6 +680,34 @@ function defaultStarterMoves(speciesId: SpeciesId, formIndex: number): MoveId[] 
   return [...new Set(moves)];
 }
 
+/**
+ * Local fork (2026-11-28), review fix: a starter's ability slot from the scenario: a slot number as given (0-2), an
+ * ability name as the slot of the species form that has it; anything else throws
+ */
+function resolveStarterAbilityIndex(
+  speciesId: SpeciesId,
+  formIndex: number,
+  ability: number | string | undefined,
+): number {
+  if (ability == null) {
+    return 0;
+  }
+  if (typeof ability === "number") {
+    if (![0, 1, 2].includes(ability)) {
+      throw new Error(`ability slot must be 0, 1 or 2 (got ${ability})`);
+    }
+    return ability;
+  }
+  const abilityId = enumByName(AbilityId, ability, "ability");
+  const species = speciesDataRegistry.getSpecies(speciesId);
+  const form = species.forms?.[formIndex] ?? species;
+  const slot = [form.ability1, form.ability2, form.abilityHidden].indexOf(abilityId);
+  if (slot < 0) {
+    throw new Error(`${SpeciesId[speciesId]} (form ${formIndex}) has no ability ${ability}`);
+  }
+  return slot;
+}
+
 function buildStarter(spec: StarterSpec): Starter {
   const speciesId = resolveSpecies(spec.species);
   const formIndex = spec.form ?? 0;
@@ -648,7 +720,7 @@ function buildStarter(spec: StarterSpec): Starter {
     variant: 0,
     formIndex,
     female: false,
-    abilityIndex: spec.ability ?? 0,
+    abilityIndex: resolveStarterAbilityIndex(speciesId, formIndex, spec.ability),
     passive: spec.passive ?? true,
     customPassiveSpecies: (spec.custom ?? []).map(resolveSpecies),
     nature: resolveNature(spec.nature),
@@ -670,9 +742,24 @@ function startRun(spec: RunSpec): string {
   requireTitle();
   const modeId = typeof spec.mode === "number" ? spec.mode : enumByName(GameModes, spec.mode ?? "CLASSIC", "game mode");
   const starters = spec.starters.map(buildStarter);
+  // Local fork (2026-11-27): the challenges are checked before anything changes
+  const challenges = (spec.challenges ?? []).map(c => {
+    const id = typeof c.id === "number" ? c.id : enumByName(Challenges, c.id, "challenge");
+    if (!allChallenges.some(ch => ch.id === id)) {
+      throw new Error(`unknown challenge ${c.id}`);
+    }
+    return { id: id as Challenges, value: c.value ?? 1, severity: c.severity };
+  });
+  if (challenges.length > 0 && modeId !== GameModes.CHALLENGE) {
+    throw new Error(`challenges need mode CHALLENGE, not ${GameModes[modeId]}`);
+  }
   globalScene.ui.setMode(UiMode.MESSAGE);
   globalScene.ui.clearText();
   globalScene.gameMode = getGameMode(modeId);
+  // Local fork (2026-11-27): turned on the way the challenge select leaves them (e.g. the Triple Battle challenge)
+  for (const c of challenges) {
+    globalScene.gameMode.setChallengeValue(c.id, c.value, c.severity);
+  }
   globalScene.newArena(globalScene.gameMode.getStartingBiome());
   globalScene.phaseManager.pushNew("EncounterPhase", false);
   const party = globalScene.getPlayerParty();
@@ -695,7 +782,8 @@ function startRun(spec: RunSpec): string {
       pokemon.generateAndPopulateMoveset();
     }
   });
-  return `${GameModes[modeId]} run with ${party
+  const on = challenges.filter(c => c.value !== 0).map(c => `${Challenges[c.id] ?? c.id}=${c.value}`);
+  return `${GameModes[modeId]} run${on.length > 0 ? ` (${on.join(", ")})` : ""} with ${party
     .slice(firstNew)
     .map(p => `${SpeciesId[p.species.speciesId]} [${p.moveset.map(m => MoveId[m.moveId]).join(", ")}]`)
     .join(", ")}`;
@@ -847,11 +935,14 @@ function findHeldItemChoiceLine(fight: { heldItemChoiceKeys: readonly string[] }
  */
 async function useMove(
   moveIndex: number,
-  targetIndex?: number,
+  targetArg?: number | string,
   style: keyof typeof BRIDGE_MOVE_STYLES = "normal",
   item?: number | string,
 ): Promise<string> {
   const ui = globalScene.ui;
+  // Local fork (2026-11-27): the target is a battler index, by number (0-2 the player's slots, 3-5 the enemy's) or by
+  // name ("e3", "ENEMY_2", "p2"), checked before anything is pressed
+  const targetIndex = targetArg == null ? undefined : parseBattlerIndex(targetArg);
   // Local fork (2026-11-21): from the fight menu or a choice opened over it (style / held item), back out to the
   // command menu first (seen in the live check: "bridge.sh move" right after "bridge.sh menu FIGHT" failed)
   for (let i = 0; i < 4 && phaseName() === "CommandPhase" && currentMode() !== UiMode.COMMAND; i++) {
@@ -861,6 +952,8 @@ async function useMove(
   if (currentMode() !== UiMode.COMMAND) {
     throw new Error(`not in the command menu (mode ${modeName()}, phase ${phaseName()})`);
   }
+  // Local fork (2026-11-27): whose command this is (P1-P3), for the result line in double and triple battles
+  const slot = commandSlotLabel();
   const command: any = ui.getHandler();
   command.setCursor(0);
   command.processInput(Button.ACTION);
@@ -870,6 +963,15 @@ async function useMove(
   }
   const fight: any = ui.getHandler();
   fight.setCursor(moveIndex);
+  // Local fork (2026-11-27 review): the table chooses the style on the window (left / right) and skips the style popup,
+  // so the asked style is set on the window first (before, it was ignored and the row's chosen style used, while the
+  // bridge still said "move chosen")
+  const renderer = fight.renderer;
+  const view = fight.moveViews?.[moveIndex];
+  const openState = fight.openState;
+  if (renderer?.setChosenMoveStyle != null && view != null && openState != null) {
+    renderer.setChosenMoveStyle(view, openState, BRIDGE_MOVE_STYLES[style] ?? MoveStyle.NORMAL);
+  }
   fight.processInput(Button.ACTION);
   await sleep(150);
   // Local fork (2026-11-20): held-item moves. The item choice comes before the style choice
@@ -890,16 +992,121 @@ async function useMove(
     choice.processInput(Button.ACTION);
     await sleep(150);
   }
-  if (currentMode() === UiMode.TARGET_SELECT) {
+  await waitThroughSceneBeforeTarget();
+  let targetNote = "";
+  if (currentMode() === UiMode.TARGET_SELECT && (ui.getHandler() as any).isMultipleTargets) {
+    // Local fork (2026-11-27): a spread move hits all its targets; the cursor picks none of them
+    const target: any = ui.getHandler();
+    const targets: number[] = target.targets ?? [];
+    targetNote = ` at ${targets.join(",")} (all${targetIndex == null ? "" : `; target ${targetIndex} ignored`})`;
+    target.processInput(Button.ACTION);
+    await sleep(100);
+  } else if (currentMode() === UiMode.TARGET_SELECT) {
     const target: any = ui.getHandler();
     if (targetIndex != null) {
+      // Local fork (2026-11-27): a battler the move cannot target is refused (the cursor used to land on it anyway)
+      const targets: number[] = target.targets ?? [];
+      if (!targets.includes(targetIndex)) {
+        target.processInput(Button.CANCEL);
+        await sleep(150);
+        throw new Error(
+          `${BattlerIndex[targetIndex] ?? targetIndex} is not a target of move ${moveIndex} (targets: ${targets.map(t => `${t} ${BattlerIndex[t]}`).join(", ")}); back in ${modeName()}`,
+        );
+      }
       target.setCursor(targetIndex);
+      targetNote = ` at ${targetIndex} ${BattlerIndex[targetIndex]}`;
+    } else if (typeof target.cursor === "number" && target.cursor >= 0) {
+      targetNote = ` at ${target.cursor} ${BattlerIndex[target.cursor]} (default)`;
     }
     target.processInput(Button.ACTION);
     await sleep(100);
+  } else if (targetIndex != null) {
+    targetNote = " (target ignored: the move picks its own targets)";
   }
   lastChangeAt = Date.now();
-  return `move ${moveIndex} chosen -> ${modeName()} / ${phaseName()}`;
+  return `${slot}move ${moveIndex}${targetNote} chosen -> ${modeName()} / ${phaseName()}`;
+}
+
+/**
+ * Local fork (2026-11-29), stage E fix: when the move's target window is still to come (a SelectTargetPhase waits),
+ * wait for it, pressing A on the messages of a scene that plays first: a form change a held item started during the
+ * commands (`set item` Max Mushrooms / a Mega Stone, seen live in a triple battle) plays between the move and its
+ * target. The target given was then "ignored" and `turn` stopped after that word. Up to 20 s; without a waiting target
+ * window (a move with no target to pick) nothing happens.
+ */
+async function waitThroughSceneBeforeTarget(): Promise<void> {
+  const ui = globalScene.ui;
+  const targetToCome = () =>
+    globalScene.phaseManager.hasPhaseOfType("SelectTargetPhase") || phaseName() === "SelectTargetPhase";
+  const start = performance.now();
+  while (performance.now() - start < 20_000 && currentMode() !== UiMode.TARGET_SELECT && targetToCome()) {
+    const press = nextAdvanceStep() === "press";
+    if (press) {
+      ui.getHandler().processInput(Button.ACTION);
+    }
+    await sleep(press ? 150 : 50);
+  }
+}
+
+/**
+ * Local fork (2026-11-27): "P3 " for the field slot whose command is being chosen in a double or triple battle, ""
+ * in a single battle (the result lines stay as they were)
+ */
+function commandSlotLabel(): string {
+  const phase: any = globalScene.phaseManager.getCurrentPhase();
+  if (!phase?.is?.("CommandPhase") || (globalScene.currentBattle?.getBattlerCount() ?? 1) < 2) {
+    return "";
+  }
+  return `P${phase.getFieldIndex() + 1} `;
+}
+
+/**
+ * Local fork (2026-11-27): in the command menu, send out party member `partyIndex` in place of the field slot whose
+ * command this is, through the real party screen (POKEMON, the member, then 교체 / SEND_OUT). In a triple battle the
+ * third slot's switch is the same call at P3's command menu (`commandSlot(2)` first, or `turn`).
+ */
+async function switchTo(partyIndex: number): Promise<string> {
+  const ui = globalScene.ui;
+  for (let i = 0; i < 4 && phaseName() === "CommandPhase" && currentMode() !== UiMode.COMMAND; i++) {
+    ui.getHandler().processInput(Button.CANCEL);
+    await sleep(150);
+  }
+  if (currentMode() !== UiMode.COMMAND) {
+    throw new Error(`not in the command menu (mode ${modeName()}, phase ${phaseName()})`);
+  }
+  const party = globalScene.getPlayerParty();
+  const member = party[partyIndex];
+  if (!Number.isInteger(partyIndex) || !member) {
+    throw new Error(`no party member #${partyIndex} (0-${party.length - 1})`);
+  }
+  const slot = commandSlotLabel();
+  const command: any = ui.getHandler();
+  command.setCursor(Command.POKEMON);
+  command.processInput(Button.ACTION);
+  await sleep(200);
+  if (currentMode() !== UiMode.PARTY) {
+    throw new Error(`the party screen did not open (mode ${modeName()})`);
+  }
+  const partyScreen: any = ui.getHandler();
+  partyScreen.setCursor(partyIndex);
+  partyScreen.processInput(Button.ACTION);
+  await sleep(150);
+  const options: number[] = partyScreen.optionsMode ? (partyScreen.options ?? []) : [];
+  const line = options.indexOf(PartyOption.SEND_OUT);
+  if (line < 0) {
+    const fallback = member.isOnField() ? "it is on the field" : "no 교체 option";
+    const why = clean(partyScreen.message?.text ?? "") || fallback;
+    for (let i = 0; i < 3 && currentMode() === UiMode.PARTY; i++) {
+      partyScreen.processInput(Button.CANCEL);
+      await sleep(150);
+    }
+    throw new Error(`#${partyIndex} ${member.name} cannot be sent out (${why}); back in ${modeName()}`);
+  }
+  partyScreen.setCursor(line);
+  partyScreen.processInput(Button.ACTION);
+  await sleep(150);
+  lastChangeAt = Date.now();
+  return `${slot}switch to #${partyIndex} ${(member as any).getNameToRender?.() ?? member.name} chosen -> ${modeName()} / ${phaseName()}`;
 }
 
 /** Overrides `override()` also takes by member name, e.g. `{ STARTING_BIOME_OVERRIDE: "FACTORY" }` */
@@ -949,6 +1156,24 @@ function resolveOverrides(patch: Record<string, unknown>): Record<string, unknow
 function overrideValue(key: string, raw: unknown): unknown {
   if (SPECIES_OVERRIDES.has(key) && typeof raw === "string") {
     return resolveSpecies(raw);
+  }
+  // Local fork (2026-11-27): the trainer of a trainer battle by name, e.g. { trainerType: "ACE_TRAINER" } (scenario's
+  // `trainer`); a pair variant comes as T/P/T in a triple battle
+  if (key === "RANDOM_TRAINER_OVERRIDE" && raw != null && typeof raw === "object") {
+    const o = raw as { trainerType?: unknown; trainerVariant?: unknown };
+    if (o.trainerType == null) {
+      throw new Error("RANDOM_TRAINER_OVERRIDE needs a trainerType");
+    }
+    const trainerType = enumValue(TrainerType, o.trainerType as string | number, "trainer type");
+    if (trainerType === TrainerType.UNKNOWN) {
+      throw new Error("RANDOM_TRAINER_OVERRIDE cannot be UNKNOWN");
+    }
+    return {
+      trainerType,
+      ...(o.trainerVariant == null
+        ? {}
+        : { trainerVariant: enumValue(TrainerVariant, o.trainerVariant as string | number, "trainer variant") }),
+    };
   }
   if (MOVESET_OVERRIDES.has(key) && (typeof raw === "string" || Array.isArray(raw))) {
     return Array.isArray(raw) ? raw.map(m => resolveMove(m as number | string)) : resolveMove(raw);
@@ -1015,15 +1240,28 @@ function help(): string[] {
     "                                 items, ability, passive, boss}, biome, timeOfDay, wave, battleType, encounter, weather,",
     "                                 terrain, money, overrides, settings, stopAt, turns, eggs, open, js, restart, keepOverrides",
     'advance(until="input", maxPresses) A through messages, "no" to switch?, until a decision / mode / phase',
-    "nextWave()                       faint the foes, skip the rewards, stop at the next decision",
+    "nextWave()                       every slot's command, the foes faint as the turn starts, skip the rewards, stop at the next decision",
     "burst(name, {count, intervalMs, move, style, item, js, crop, scale, columns, changedOnly, threshold, startOn})",
     'shot(name, {crop: "field"|"enemy"|"player"|"message"|"menu"|[x,y,w,h], scale})',
-    'setHp(t, 120|"full"|"50%") faint(t="enemy") heal("party"|"all"|t) setStatus(t, "BURN"|"none") setLevel(t, n)',
+    'setHp(t, 120|"full"|"50%") faint(t="enemies") heal("party"|"all"|t) setStatus(t, "BURN"|"none") setLevel(t, n)',
     'giveItem(t, "BERRY:SITRUS x2") takeItem(t, name?) setMoves(t, [..]) setWeather(n, turns?) setTerrain(n, turns?)',
-    '  targets: "player" "player2" "enemy" "enemy2", party index, "enemy:N"',
+    '  targets: "player" "player2" "enemy" "enemy2", party index, "enemy:N"; faint "enemies" = every foe; in the commands of a turn it plays as the turn starts',
     'addEggs(n, {tier, species, shiny, hatchWaves, replace}) openMenu("BALL"|"FIGHT"|"STYLE:0"|"PARTY"|"MENU"|"EGG_LIST"|"BATTLE_LOG"...)',
     'settings() / settings("normal") / settings({speed, anims, tutorials, hpBar, expSpeed, moveStyle, battleStyle, <key>})',
     "health() / resetOverrides() / forceEncounter(type)",
+    "--- triple battles (2026-11-27) ---",
+    'scenario({format: "triple" | "double", ...})  the Triple (101) / Double (100) Battle challenge run; also',
+    '                                 challenges ["TRIPLE_BATTLE"], enemies [species | {species, form, level, moves,',
+    '                                 items, boss} | null] per party index, trainer "ACE_TRAINER" | {type, variant},',
+    "                                 meOption N (pick the encounter's option N, then on to its battle)",
+    'useMove(index, target?)          target: battler index 0-5 (player 0-2, enemy 3-5) or "e3" / "p2" / "ENEMY_2"',
+    'turn("0@4 1 sw:3", style?)       one word per field slot (M, M@T, sw:N), then on to the next decision + look',
+    "switchTo(partyIndex)             the current slot sends out that party member (party screen, 교체)",
+    "commandSlot(n)                   go to field slot n's command menu (B back / first move on)",
+    'openMenu("PARTY:2" | "PARTY:manage")  the party screen from slot 2\'s command menu / in item-manage mode',
+    "stats(true | false)              hold / release the stats key (info boxes show stats; triple strips expand)",
+    '  targets: also "player3" "enemy3" "p1"-"p3" "e1"-"e3" "b:N" (battler index)',
+    '  crops: "strips-enemy" "strips-player" "boxes-enemy" "boxes-player"; "enemy" is wider in a triple battle',
   ];
 }
 
@@ -1038,11 +1276,17 @@ function health(): Record<string, unknown> {
     loop: loopSwitched ? "setTimeout" : "requestAnimationFrame",
     upMs: Math.round(performance.now()),
     pendingScenarios: pendingScenarios(),
+    // Local fork (2026-11-28): a hidden page (another tab of the same browser window in front, e.g. the Session Editor)
+    // gets no frames; the CLI says so when the frame counter stands still
+    hidden: typeof document === "undefined" ? null : document.hidden,
   };
 }
 
-/** Local fork (2026-11-21): the version of the bridge tools; the CLI reloads a page that answers without it */
-const BRIDGE_TOOLS_VERSION = 1;
+/**
+ * Local fork (2026-11-21): the version of the bridge tools; the CLI reloads a page that answers without it.
+ * 2 (2026-11-27): triple battles (format, enemies, trainer, meOption, turn, switchTo, commandSlot, stats, slot lines).
+ */
+const BRIDGE_TOOLS_VERSION = 2;
 
 // #endregion actions
 
@@ -1108,7 +1352,13 @@ const api = {
   setLevel,
   setMoves,
   addEggs: (count: number, opts: Parameters<typeof addEggs>[1] = {}) => addEggs(count, opts, resolveSpecies),
-  openMenu,
+  // Local fork (2026-11-27): "PARTY:N" opens it from field slot N's command menu (bridge-scenario.ts)
+  openMenu: openWindow,
+  // Local fork (2026-11-27): triple battles
+  turn,
+  switchTo,
+  commandSlot,
+  stats: (on = true) => holdStatsKey(!!on),
   settings: (patch?: SettingsPatch | "normal" | "fast" | null) => {
     if (patch === "fast") {
       fast();
@@ -1129,6 +1379,7 @@ export const devBridgeApi = api;
 initScenarioTools({
   keys,
   useMove,
+  switchTo,
   startRun,
   override,
   resolveOverrides,

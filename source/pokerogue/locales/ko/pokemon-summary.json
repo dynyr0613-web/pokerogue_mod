@@ -47,5 +47,7 @@
   },
   "friendship": "친밀도",
   "ivs": "개체값",
-  "evs": "노력치"
+  "evs": "노력치",
+  "sessionEditorEdited": "편집됨",
+  "sessionEditorEditedTooltip": "세션 에디터로 만들거나 고친 포켓몬\n도감·증표·업적에 기록되지 않습니다"
 }

@@ -13,6 +13,8 @@
 
 import { speciesDataRegistry } from "#app/global-species-data-registry";
 import { AbilityId } from "#enums/ability-id";
+import { BattlerIndex } from "#enums/battler-index";
+import { Challenges } from "#enums/challenges";
 import { FormChangeItem } from "#enums/form-change-item";
 import { MoveId } from "#enums/move-id";
 import { MysteryEncounterType } from "#enums/mystery-encounter-type";
@@ -174,6 +176,8 @@ const PINNED_ENUMS: Readonly<Record<string, PinnedEnum>> = {
       ARCHMAGE: 384,
       WICKED_SCHEME: 385,
       GRIT: 386,
+      // 2026-11-26: Mega Tatsugiri's revealed ability (placeholder names Top Grade / 특상)
+      TOP_GRADE: 387,
     },
   },
   MysteryEncounterType: {
@@ -315,6 +319,32 @@ const PINNED_ENUMS: Readonly<Record<string, PinnedEnum>> = {
       GOURMAND_MARK: 213,
       ITEMFINDER_MARK: 214,
       ETERNATUS_MARK: 300,
+    },
+  },
+  Challenges: {
+    enumObject: Challenges,
+    // 2026-11-26: the fork challenges carry explicit numbers from 100 (sessions save every challenge id; an unknown one
+    // fails to load), clear of upstream's implicit 0, 1, 2 ...
+    contiguousBlock: false,
+    pins: {
+      DOUBLE_BATTLE: 100,
+      TRIPLE_BATTLE: 101,
+    },
+  },
+  BattlerIndex: {
+    enumObject: BattlerIndex,
+    // 2026-11-27: renumbered once for the Triple Battle challenge (six slots; ENEMY was 2, ENEMY_2 was 3). Sessions save
+    // these numbers (move targets, Leech Seed's source, pending heals, Wish / Future Sight slots) and mark the layout
+    // (`battlerIndexLayout`); an unmarked older session is remapped on load (src/system/battler-index-layout.ts)
+    contiguousBlock: true,
+    pins: {
+      ATTACKER: -1,
+      PLAYER: 0,
+      PLAYER_2: 1,
+      PLAYER_3: 2,
+      ENEMY: 3,
+      ENEMY_2: 4,
+      ENEMY_3: 5,
     },
   },
   Passive: {

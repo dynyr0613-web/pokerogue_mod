@@ -16,6 +16,7 @@ const LAST = AbilityId.CANNONEER;
  * Local fork (2026-11-14): custom moves. Then Gardener and Turnabout (custom-abilities-1114-f.ts).
  * Local fork (2026-11-19): 1.2.0 D12 (the user: "d12 실행"). Then Archmage, Wicked Scheme and Grit
  * (custom-abilities-1119-d12.ts).
+ * Local fork (2026-11-26): then Top Grade, Mega Tatsugiri's revealed ability (custom-abilities-1126-mega.ts).
  */
 const FOLLOW_UP = [
   AbilityId.CLEARING_GUST,
@@ -24,6 +25,7 @@ const FOLLOW_UP = [
   AbilityId.ARCHMAGE,
   AbilityId.WICKED_SCHEME,
   AbilityId.GRIT,
+  AbilityId.TOP_GRADE,
 ] as const;
 /** The last custom ability: the end of the enum and of `allAbilities`. */
 const REGION_END = FOLLOW_UP.at(-1) ?? LAST;

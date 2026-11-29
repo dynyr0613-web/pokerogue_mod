@@ -98,7 +98,8 @@ describe("Move - Wish", () => {
     game.override.battleStyle("double");
     await game.classicMode.startBattle(SpeciesId.ALOMOMOLA, SpeciesId.BLISSEY);
 
-    const [alomomola, blissey, karp1, karp2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [alomomola, blissey, , karp1, karp2] = game.scene.getField();
     alomomola.hp = 1;
     blissey.hp = 1;
 

@@ -1,5 +1,6 @@
 import { applyAbAttrs } from "#abilities/apply-ab-attrs";
 import { globalScene } from "#app/global-scene";
+import { runLeavesClearRecords } from "#data/session-editor-flags"; // Local fork (2026-11-22)
 import { BattlerTagType } from "#enums/battler-tag-type";
 import { LapsingPersistentModifier, LapsingPokemonHeldItemModifier } from "#modifiers/modifier";
 import { revertHeldItemMoveChanges } from "#moves/held-item-moves"; // Local fork (2026-11-20): held-item moves
@@ -39,7 +40,8 @@ export class BattleEndPhase extends BattlePhase {
     }
 
     gameStats.battles++;
-    if (isEndless && waveIndex + 1 > gameStats.highestEndlessWave) {
+    // Local fork (2026-11-22): not the Endless record of a run the Session Editor saved (session-editor-flags.ts)
+    if (isEndless && waveIndex + 1 > gameStats.highestEndlessWave && runLeavesClearRecords()) {
       gameStats.highestEndlessWave = waveIndex + 1;
     }
 

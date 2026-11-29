@@ -39,6 +39,15 @@ export class SettingsHelper extends GameManagerHelper {
     // Local fork (2026-11-20): S1 move styles. Tests that press A on a move in the fight menu choose it at once, as
     // before; the style choice's own tests turn this back on
     settings.update("general", "moveStyleChoice", false);
+    // Local fork (2026-11-27): move window styles. Each test starts with the 1.2.0 fight menu ("기술 창": 클래식, the
+    // card off), so that the tests written for it keep checking it; the table's and the card's tests (and those of the
+    // defaults: table, card on) turn theirs on
+    // Local fork (2026-11-28), stage E review: POKEROGUE_TEST_DEFAULT_MOVE_WINDOW=1 keeps the defaults instead, to run
+    // the regression suites once on the fight menu a player sees by default
+    if (process.env.POKEROGUE_TEST_DEFAULT_MOVE_WINDOW !== "1") {
+      settings.update("display", "moveWindowStyle", "classic");
+      settings.update("display", "moveDetailCard", false);
+    }
     audioManager.setVolume(VolumeSetting.BGM, 0);
     audioManager.setVolume(VolumeSetting.FIELD, 0);
     audioManager.setVolume(VolumeSetting.MAIN, 0);

@@ -400,8 +400,11 @@ export class PokemonTurnData {
   public usedAttackMove = false;
   /** Fork: Prism - whether this move use already showed the splash message */
   public prismMessageShown = false;
-  /** Fork: Prism - the partner splashed during this move use, for Wimp Out / Emergency Exit after a multi-hit */
-  public prismPartner: Pokemon | undefined;
+  /**
+   * Fork: Prism - the partner splashed during this move use, for Wimp Out / Emergency Exit after a multi-hit.
+   * Local fork (2026-11-27): the partners of the last splash (two in a triple battle)
+   */
+  public prismPartners: Pokemon[] = [];
   /**
    * Local fork (2026-11-11), after review: the two-turn move that charged instantly this turn (Power Herb / 파워풀허브,
    * Solar Beam in sun ...), set by `MoveChargePhase.end` and read (then cleared) by the `MovePhase` of its attack half,

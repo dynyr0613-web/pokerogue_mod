@@ -8,6 +8,7 @@
 
 import type { Battle } from "#app/battle";
 import type { BattleScene } from "#app/battle-scene";
+import type { FieldSize } from "#data/battle-format";
 import type { BattleType } from "#enums/battle-type";
 import type { MysteryEncounterType } from "#enums/mystery-encounter-type";
 import type { Trainer } from "#field/trainer";
@@ -50,6 +51,16 @@ interface NewBattleBaseProps {
    * and set it to `false`.
    */
   double?: boolean | undefined;
+  /**
+   * Local fork (2026-11-26): the battle's field size (1 single, 2 double, 3 triple), decided by `checkIsDouble`
+   * (src/data/battle-format.ts); `double` is `fieldSize >= 2`. When absent, `double` decides (1 or 2).
+   */
+  fieldSize?: FieldSize | undefined;
+  /**
+   * Local fork (2026-11-26): the field size the run's challenges ask for at this wave (1 without the Double / Triple
+   * Battle challenges; `getChallengeFieldSize`). Absent means 1.
+   */
+  challengeFieldSize?: number | undefined;
 }
 
 /**

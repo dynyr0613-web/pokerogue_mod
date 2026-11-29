@@ -24,6 +24,7 @@ import { vouchers } from "#system/voucher";
 import type { OptionSelectItem, OptionSelectModeConfig } from "#types/ui-types";
 import { SaveSlotUiMode } from "#ui/save-slot-select-ui-handler";
 import { isLocalServerConnected } from "#utils/common";
+import { queueLoadedPlayerSummons, queuePlayerCheckSwitches } from "#utils/field-summon-utils"; // Local fork (2026-11-27)
 import i18next from "i18next";
 
 const NO_SAVE_SLOT = -1;
@@ -371,24 +372,14 @@ export class TitlePhase extends Phase {
     globalScene.phaseManager.pushNew("EncounterPhase", this.loaded);
 
     if (this.loaded) {
-      const availablePartyMembers = globalScene.getPokemonAllowedInBattle().length;
-
-      globalScene.phaseManager.pushNew("SummonPhase", 0, true, true);
-      if (globalScene.currentBattle.double && availablePartyMembers > 1) {
-        globalScene.phaseManager.pushNew("SummonPhase", 1, true, true);
-      }
+      // Local fork (2026-11-27): every field slot (three in a triple battle), field-summon-utils.ts
+      queueLoadedPlayerSummons();
 
       if (
         globalScene.currentBattle.battleType !== BattleType.TRAINER
         && (globalScene.currentBattle.waveIndex > 1 || !globalScene.gameMode.isDaily)
       ) {
-        const minPartySize = globalScene.currentBattle.double ? 2 : 1;
-        if (availablePartyMembers > minPartySize) {
-          globalScene.phaseManager.pushNew("CheckSwitchPhase", 0, globalScene.currentBattle.double);
-          if (globalScene.currentBattle.double) {
-            globalScene.phaseManager.pushNew("CheckSwitchPhase", 1, globalScene.currentBattle.double);
-          }
-        }
+        queuePlayerCheckSwitches("spare");
       }
     }
 

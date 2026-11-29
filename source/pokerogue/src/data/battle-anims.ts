@@ -832,11 +832,16 @@ export abstract class BattleAnim {
 
     const userInitialX = user!.x; // TODO: is this bang correct?
     const userInitialY = user!.y; // TODO: is this bang correct?
-    const userHalfHeight = user!.getSprite().displayHeight! / 2; // TODO: is this bang correct?
+    // Local fork (2026-11-28), review fix: times the side's drawn size (P5's 0.75 for the player's side of a triple battle
+    // with only player giants; 1 everywhere else, so as before): the inner sprite's height leaves out its container's
+    // size, so P5's effects burst 10 px above an 80 px Pokémon's drawn centre. A Substitute doll's sprite has it already.
+    const userHalfHeight = (user!.getSprite().displayHeight! / 2) * user!.getFieldDisplayScale(); // TODO: is this bang correct?
 
     const targetInitialX = targetSubstitute?.sprite?.x ?? target!.x; // TODO: is this bang correct?
     const targetInitialY = targetSubstitute?.sprite?.y ?? target!.y; // TODO: is this bang correct?
-    const targetHalfHeight = (targetSubstitute?.sprite ?? target!.getSprite()).displayHeight! / 2; // TODO: is this bang correct?
+    const targetHalfHeight = targetSubstitute?.sprite
+      ? targetSubstitute.sprite.displayHeight / 2
+      : (target!.getSprite().displayHeight! / 2) * target!.getFieldDisplayScale(); // TODO: is this bang correct?
 
     let g = 0;
     let u = 0;
@@ -927,7 +932,8 @@ export abstract class BattleAnim {
           target.y - target.getSubstituteOffset()[1],
         );
         targetSprite //
-          .setScale(target.getSpriteScale() * (target.isPlayer() ? 0.5 : 1))
+          // Local fork (2026-11-27 night): the doll at the size its Pokémon is drawn (P5's 0.75; as before elsewhere)
+          .setScale(target.getFieldSpriteScale() * (target.isPlayer() ? 0.5 : 1))
           .setAlpha(1);
       } else {
         targetSprite //
@@ -1127,7 +1133,7 @@ export abstract class BattleAnim {
             const spriteSourceScale =
               isUser || !targetSubstitute
                 ? spriteSource.parentContainer.scale
-                : target.getSpriteScale() * (target.isPlayer() ? 0.5 : 1);
+                : target.getFieldSpriteScale() * (target.isPlayer() ? 0.5 : 1); // Local fork (2026-11-27 night)
 
             let blendMode = Phaser.BlendModes.DIFFERENCE;
             if (frame.blendType === AnimBlendType.NORMAL) {

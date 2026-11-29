@@ -5,7 +5,7 @@ import { getLevelRelExp, getLevelTotalExp } from "#data/exp";
 import { ExpGainsSpeed } from "#enums/exp-gains-speed";
 import { Stat } from "#enums/stat";
 import type { PlayerPokemon } from "#field/pokemon";
-import type { BattleInfoParamList } from "#ui/battle-info";
+import type { AlphaElement, BattleInfoParamList, LayoutElement } from "#ui/battle-info";
 import { BattleInfo } from "#ui/battle-info";
 import { getLocalizedSpriteKey } from "#utils/common";
 import Phaser from "phaser";
@@ -95,6 +95,11 @@ export class PlayerBattleInfo extends BattleInfo {
   }
 
   override setMini(mini: boolean): void {
+    // Local fork (2026-11-27): kept for when a triple battle's strip is left (`setTripleSlot`)
+    if (this.tripleSlot !== null) {
+      this.pendingTripleMini(mini);
+      return;
+    }
     if (this.mini === mini) {
       return;
     }
@@ -132,6 +137,15 @@ export class PlayerBattleInfo extends BattleInfo {
 
     const toggledElements = [this.hpNumbersContainer, this.expBarLabel, this.expBar];
     toggledElements.forEach(el => el.setVisible(!mini));
+  }
+
+  /** Local fork (2026-11-27): the HP numbers and the EXP bar move with the box; the strip leaves them out */
+  protected override getLayoutElements(): LayoutElement[] {
+    return [...super.getLayoutElements(), this.hpNumbersContainer, this.expBarLabel, this.expBar];
+  }
+
+  protected override getStripHiddenElements(): AlphaElement[] {
+    return [...super.getStripHiddenElements(), this.hpNumbersContainer, this.expBarLabel, this.expBar];
   }
 
   /**

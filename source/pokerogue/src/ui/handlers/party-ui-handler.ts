@@ -54,6 +54,150 @@ const DISCARD_BUTTON_X_DOUBLES = 64;
 const DISCARD_BUTTON_Y = -73;
 const DISCARD_BUTTON_Y_DOUBLES = -58;
 
+/**
+ * Local fork (2026-11-28): the item manage modes' toggle button (건넨다 / 버리기; the user, 11-27 evening: "클래식인가 그
+ * ui에서 건넨다 글자가 좀 삐져나오긴 하네요"). The game drew its art (`party_transfer` / `party_discard`, 75x25 in both
+ * themes: the pointed or round end and the icon in columns 0-25, a plain body after it) `text.length * 9 + 3` px wide:
+ * 30 px for "건넨다", which squeezed the icon under the text, while the party font's Hangul is 26 px wide (the text ran
+ * over the arrows and out of the button). The art now keeps its own 75 px (a 3-slice: the left end with the icon and
+ * the right end are never stretched), the text starts after the icon as before (8 px left of the 75-px art's centre),
+ * and a text longer than the body widens only the body (Transfer 39 px, Übertragen 50, Flytta över 51, measured in the
+ * party font).
+ */
+export const PARTY_MODE_BUTTON = Object.freeze({
+  /** The art's own size (both themes) */
+  width: 75,
+  height: 25,
+  /** The left end the body stretches from: the pointed (round) end and the icon, columns 0-25 */
+  left: 26,
+  /** The right end: the border (columns 71-74), the legacy theme's round end (columns 66-74) */
+  right: 4,
+  rightLegacy: 9,
+  /** Where the text starts in the art (as before: 8 px left of the 75-px art's centre) */
+  textX: 29.5,
+  /** The text's top from the button's middle (as before) */
+  textY: -7,
+  /** The least gap between the text and the right end */
+  textGap: 1,
+});
+
+/** Local fork (2026-11-28): the toggle button's size and where its text goes, for a text `textWidth` px wide */
+export interface PartyModeButtonLayout {
+  /** The button's width (the art's 75 px, or more for a long text) */
+  readonly width: number;
+  /** The text's left edge from the button's centre */
+  readonly textX: number;
+  /** The icon's right edge from the button's centre (the left end the body stretches from) */
+  readonly iconRight: number;
+  /** Where the body ends, from the button's centre (the right end starts) */
+  readonly bodyRight: number;
+}
+
+/** Local fork (2026-11-28): the toggle button for a text `textWidth` px wide, in the legacy theme or not */
+export function getPartyModeButtonLayout(textWidth: number, legacy: boolean): PartyModeButtonLayout {
+  const B = PARTY_MODE_BUTTON;
+  const right = legacy ? B.rightLegacy : B.right;
+  const width = Math.max(B.width, Math.ceil(B.textX + Math.max(textWidth, 0) + B.textGap + right));
+  return { width, textX: B.textX - width / 2, iconRight: B.left - width / 2, bodyRight: width / 2 - right };
+}
+
+/**
+ * Local fork (2026-11-27): the party screen of a triple battle (the Triple Battle challenge; plan
+ * docs/더블_트리플_챌린지_계획_20261126.md, survey "survey:triple-ui" in docs/더블_트리플_조사_20261126.md). UI
+ * coordinates (screen y - 180). The three active slots use the short 110x41 frame in every mode (screen y 18 / 62 /
+ * 106); the three bench slots keep the 175x24 frame at x 143 with a pitch of 36, centred beside the active column
+ * (screen y 34 / 70 / 106), or in the item manage modes at the top (screen y 18 / 54 / 90) with the mode toggle
+ * button below them (in a double battle it is below the active slots, where a triple battle has no room). The
+ * backgrounds party_bg_triple / party_bg_triple_manage (default and legacy themes) are made from the double ones by
+ * D:/PokeRogueDev/tools/triple_ui/make_party_bg.py, which draws their empty-slot frames at these places (keep the two
+ * in step). Single and double battles keep their layout.
+ */
+export const TRIPLE_PARTY_LAYOUT = {
+  /** The active slots' x and the first one's y; the next ones are `activePitch` lower */
+  activeX: 9,
+  activeY: -162,
+  activePitch: 44,
+  /** The bench slots' x and the first one's y (`benchYManage` in the item manage modes); `benchPitch` apart */
+  benchX: 143,
+  benchY: -146,
+  benchYManage: -162,
+  benchPitch: 36,
+  /** The centre of the item manage modes' toggle button (below the bench) */
+  toggleButtonX: 198,
+  toggleButtonY: -49,
+} as const;
+
+/** Local fork (2026-11-27): the number of active slots of the triple party screen ({@linkcode TRIPLE_PARTY_LAYOUT}) */
+const TRIPLE_ACTIVE_SLOTS = 3;
+
+/**
+ * Local fork (2026-11-27): whether the party screen uses the triple battle's layout ({@linkcode TRIPLE_PARTY_LAYOUT}):
+ * the current battle runs three Pokémon per side (the Triple Battle challenge). Never in single and double battles.
+ */
+export function isTriplePartyLayout(): boolean {
+  return globalScene.currentBattle?.getBattlerCount() === TRIPLE_ACTIVE_SLOTS;
+}
+
+/**
+ * Local fork (2026-11-27): the cursor moves of the triple party screen's item manage modes (MODIFIER_TRANSFER,
+ * DISCARD), whose mode toggle button (cursor 7) stands below the bench ({@linkcode TRIPLE_PARTY_LAYOUT}). Down runs
+ * through the party in order, then the toggle button, then the cancel button (6), then back to the first slot; up the
+ * other way. Left goes from the bench, the toggle button or the cancel button to the active slot chosen last; right
+ * from an active slot to the bench slot chosen last (to the toggle button when there is no bench), from the toggle
+ * button to the cancel button.
+ * @param cursor - The cursor (party slot 0-5, 6 cancel, 7 the toggle button)
+ * @param button - The direction pressed
+ * @param slotCount - The number of party slots shown
+ * @param lastLeft - The active slot the cursor was on last
+ * @param lastRight - The bench slot the cursor was on last
+ * @returns The new cursor, `null` when it stays
+ */
+export function tripleItemManageCursor(
+  cursor: number,
+  button: Button.UP | Button.DOWN | Button.LEFT | Button.RIGHT,
+  slotCount: number,
+  lastLeft: number,
+  lastRight: number,
+): number | null {
+  const cancel = 6;
+  const toggle = 7;
+  const lastSlot = Math.max(slotCount - 1, 0);
+  switch (button) {
+    case Button.UP:
+      if (cursor === toggle) {
+        return lastSlot;
+      }
+      if (cursor === cancel) {
+        return toggle;
+      }
+      return cursor > 0 ? cursor - 1 : cancel;
+    case Button.DOWN:
+      if (cursor === toggle) {
+        return cancel;
+      }
+      if (cursor === cancel) {
+        return 0;
+      }
+      return cursor < lastSlot ? cursor + 1 : toggle;
+    case Button.LEFT:
+      if (cursor >= TRIPLE_ACTIVE_SLOTS) {
+        return lastLeft >= 0 && lastLeft < Math.min(TRIPLE_ACTIVE_SLOTS, slotCount) ? lastLeft : 0;
+      }
+      return null;
+    case Button.RIGHT:
+      if (cursor === toggle) {
+        return cancel;
+      }
+      if (cursor < TRIPLE_ACTIVE_SLOTS) {
+        if (slotCount <= TRIPLE_ACTIVE_SLOTS) {
+          return toggle;
+        }
+        return lastRight >= TRIPLE_ACTIVE_SLOTS && lastRight < slotCount ? lastRight : TRIPLE_ACTIVE_SLOTS;
+      }
+      return null;
+  }
+}
+
 export enum PartyOption {
   CANCEL = -1,
   SEND_OUT,
@@ -314,7 +458,10 @@ export class PartyUiHandler extends MessageUiHandler {
     this.modifierItemId = args.length > 7 ? (args[7] as EvolutionItem | FormChangeItem | undefined) : undefined;
 
     this.partyContainer.setVisible(true);
-    if (this.isItemManageMode()) {
+    if (isTriplePartyLayout()) {
+      // Local fork (2026-11-27): the triple battle's backgrounds (TRIPLE_PARTY_LAYOUT)
+      this.partyBg.setTexture(this.isItemManageMode() ? "party_bg_triple_manage" : "party_bg_triple");
+    } else if (this.isItemManageMode()) {
       this.partyBg.setTexture(`party_bg${globalScene.currentBattle.double ? "_double_manage" : ""}`);
     } else {
       this.partyBg.setTexture(`party_bg${globalScene.currentBattle.double ? "_double" : ""}`);
@@ -1424,6 +1571,27 @@ export class PartyUiHandler extends MessageUiHandler {
       this.lastRightPokemonCursor = this.lastCursor;
     }
 
+    // Local fork (2026-11-27): the last active slot (two in a double battle, three in a triple battle), for the item
+    // manage mode's toggle button below the active slots; the same moves as before in single and double battles
+    const lastActiveSlot = Math.max(Math.min(battlerCount, slotCount) - 1, 0);
+
+    // Local fork (2026-11-27): a triple battle's item manage modes have their toggle button below the bench
+    // (tripleItemManageCursor); every other screen moves as below
+    if (this.isItemManageMode() && isTriplePartyLayout()) {
+      const next = tripleItemManageCursor(
+        this.cursor,
+        button,
+        slotCount,
+        this.lastLeftPokemonCursor,
+        this.lastRightPokemonCursor,
+      );
+      const moved = next != null && this.setCursor(next);
+      if (moved) {
+        ui.playSelect();
+      }
+      return moved;
+    }
+
     let success = false;
     switch (button) {
       // Item manage mode adds an extra 8th "toggle mode" button to the UI, located *below* both active party members.
@@ -1431,12 +1599,8 @@ export class PartyUiHandler extends MessageUiHandler {
       // being selected when scrolling up from the first inactive party member or down from the last active one.
       case Button.UP:
         if (this.isItemManageMode()) {
-          if (this.cursor === 1) {
-            success = this.setCursor(globalScene.currentBattle.double ? 0 : 7);
-            break;
-          }
-          if (this.cursor === 2) {
-            success = this.setCursor(globalScene.currentBattle.double ? 7 : 1);
+          if (this.cursor === battlerCount && this.cursor < 6) {
+            success = this.setCursor(7);
             break;
           }
           if (this.cursor === 6) {
@@ -1444,7 +1608,7 @@ export class PartyUiHandler extends MessageUiHandler {
             break;
           }
           if (this.cursor === 7) {
-            success = this.setCursor(globalScene.currentBattle.double && slotCount > 1 ? 1 : 0);
+            success = this.setCursor(lastActiveSlot);
             break;
           }
         }
@@ -1452,12 +1616,8 @@ export class PartyUiHandler extends MessageUiHandler {
         break;
       case Button.DOWN:
         if (this.isItemManageMode()) {
-          if (this.cursor === 0) {
-            success = this.setCursor(globalScene.currentBattle.double && slotCount > 1 ? 1 : 7);
-            break;
-          }
-          if (this.cursor === 1) {
-            success = this.setCursor(globalScene.currentBattle.double ? 7 : slotCount > 2 ? 2 : 6);
+          if (this.cursor === lastActiveSlot) {
+            success = this.setCursor(7);
             break;
           }
           if (this.cursor === 7) {
@@ -2367,7 +2527,15 @@ class PartySlot extends Phaser.GameObjects.Container {
     const slotPositionX = isBenched ? 143 : 9;
 
     let slotPositionY: number;
-    if (isBenched) {
+    if (isTriplePartyLayout()) {
+      // Local fork (2026-11-27): the triple battle's layout (TRIPLE_PARTY_LAYOUT): three short active slots, the bench
+      // beside them (at the top in the item manage modes, the toggle button below it)
+      const layout = TRIPLE_PARTY_LAYOUT;
+      slotPositionY = isBenched
+        ? (isItemManageMode ? layout.benchYManage : layout.benchY)
+          + layout.benchPitch * (slotIndex - TRIPLE_ACTIVE_SLOTS)
+        : layout.activeY + layout.activePitch * slotIndex;
+    } else if (isBenched) {
       slotPositionY = -196 + (isDoubleBattle ? -40 : 0);
       slotPositionY += (28 + (isDoubleBattle ? 8 : 0)) * slotIndex;
     } else {
@@ -2395,11 +2563,9 @@ class PartySlot extends Phaser.GameObjects.Container {
   setup(partyUiMode: PartyUiMode, tmMoveId: MoveId, modifierItemId: EvolutionItem | FormChangeItem | undefined) {
     const isItemManageMode = partyUiMode === PartyUiMode.MODIFIER_TRANSFER || partyUiMode === PartyUiMode.DISCARD;
 
-    this.slotBgKey = this.isBenched
-      ? "party_slot"
-      : isItemManageMode && globalScene.currentBattle.double
-        ? "party_slot_main_short"
-        : "party_slot_main";
+    // Local fork (2026-11-27): a triple battle's active slots are always the short ones (TRIPLE_PARTY_LAYOUT)
+    const shortActiveSlot = (isItemManageMode && globalScene.currentBattle.double) || isTriplePartyLayout();
+    this.slotBgKey = this.isBenched ? "party_slot" : shortActiveSlot ? "party_slot_main_short" : "party_slot_main";
     const fullSlotBgKey = this.pokemon.hp ? this.slotBgKey : `${this.slotBgKey}${"_fnt"}`;
     this.slotBg = globalScene.add.sprite(0, 0, this.slotBgKey, fullSlotBgKey);
     this.slotBg.setOrigin(0);
@@ -2437,7 +2603,7 @@ class PartySlot extends Phaser.GameObjects.Container {
     let descriptionLabelPosition = { x: 32, y: 46 };
 
     // If in item management mode, the active slots are shorter
-    if (isItemManageMode && globalScene.currentBattle.double && !this.isBenched) {
+    if (shortActiveSlot && !this.isBenched) {
       namePosition.y -= 8;
       levelLabelPosition.y -= 8;
       hpBarPosition.y -= 8;
@@ -2465,6 +2631,20 @@ class PartySlot extends Phaser.GameObjects.Container {
     this.add(this.pokemonIcon);
 
     this.iconAnimHandler.addOrUpdate(this.pokemonIcon, PokemonIconAnimMode.PASSIVE);
+
+    // Local fork (2026-11-22): a small "편집됨" under the icon of a Pokémon the Session Editor made or changed
+    // (session-editor-flags.ts; its summary says what it means)
+    if (this.pokemon.sessionEditorEdited) {
+      const editedLabel = addTextObject(
+        this.slotPb.x,
+        // a bench slot is 24 high: kept inside it
+        this.slotPb.y + (this.isBenched ? 5 : 7),
+        i18next.t("pokemonSummary:sessionEditorEdited"),
+        TextStyle.PARTY_RED,
+        { fontSize: "36px" },
+      ).setOrigin(0.5, 0);
+      this.add(editedLabel);
+    }
 
     const slotInfoContainer = globalScene.add.container(0, 0);
     this.add(slotInfoContainer);
@@ -2742,10 +2922,15 @@ class PartyCancelButton extends Phaser.GameObjects.Container {
 
 class PartyDiscardModeButton extends Phaser.GameObjects.Container {
   private selected: boolean;
-  private transferIcon: Phaser.GameObjects.Sprite;
-  private discardIcon: Phaser.GameObjects.Sprite;
+  /** Local fork (2026-11-28): 3-slices of the art (`PARTY_MODE_BUTTON`), so a long text never squeezes the icon */
+  private transferIcon: Phaser.GameObjects.NineSlice;
+  private discardIcon: Phaser.GameObjects.NineSlice;
   private textBox: Phaser.GameObjects.Text;
   private party: PartyUiHandler;
+  /** Local fork (2026-11-28): the button as last laid out (`toggleIcon`; tests read it) */
+  public layout: PartyModeButtonLayout = getPartyModeButtonLayout(0, false);
+  /** Local fork (2026-11-28): whether the art was made in the legacy theme (its right end is the round one) */
+  private legacyArt = false;
 
   constructor(x: number, y: number, party: PartyUiHandler) {
     super(globalScene, x, y);
@@ -2754,9 +2939,15 @@ class PartyDiscardModeButton extends Phaser.GameObjects.Container {
   }
 
   setup(party: PartyUiHandler) {
-    this.transferIcon = globalScene.add.sprite(0, 0, "party_transfer");
-    this.discardIcon = globalScene.add.sprite(0, 0, "party_discard");
-    this.textBox = addTextObject(-8, -7, i18next.t("partyUiHandler:transfer"), TextStyle.PARTY);
+    // Local fork (2026-11-28): 3-slices (no top or bottom slice) of the art, made at its own width; the theme's right end
+    const B = PARTY_MODE_BUTTON;
+    this.legacyArt = settings.isLegacyTheme;
+    const right = this.legacyArt ? B.rightLegacy : B.right;
+    const makeIcon = (key: string) =>
+      globalScene.add.nineslice(0, 0, key, "normal", B.width, B.height, B.left, right, 0, 0);
+    this.transferIcon = makeIcon("party_transfer");
+    this.discardIcon = makeIcon("party_discard");
+    this.textBox = addTextObject(B.textX - B.width / 2, B.textY, i18next.t("partyUiHandler:transfer"), TextStyle.PARTY);
     this.party = party;
 
     this.add(this.transferIcon);
@@ -2799,21 +2990,25 @@ class PartyDiscardModeButton extends Phaser.GameObjects.Container {
    */
   public toggleIcon(partyMode: typeof PartyUiMode.MODIFIER_TRANSFER | typeof PartyUiMode.DISCARD): void {
     this.setActive(true).setVisible(true);
-    switch (partyMode) {
-      case PartyUiMode.MODIFIER_TRANSFER:
-        this.transferIcon.setVisible(true);
-        this.discardIcon.setVisible(false);
-        this.textBox.setVisible(true);
-        this.textBox.setText(i18next.t("partyUiHandler:transfer"));
-        this.transferIcon.displayWidth = this.textBox.text.length * 9 + 3;
-        break;
-      case PartyUiMode.DISCARD:
-        this.transferIcon.setVisible(false);
-        this.discardIcon.setVisible(true);
-        this.textBox.setVisible(true);
-        this.textBox.setText(i18next.t("partyUiHandler:discard"));
-        this.discardIcon.displayWidth = this.textBox.text.length * 9 + 3;
-        break;
+    const transfer = partyMode === PartyUiMode.MODIFIER_TRANSFER;
+    const icon = transfer ? this.transferIcon : this.discardIcon;
+    this.transferIcon.setVisible(transfer);
+    this.discardIcon.setVisible(!transfer);
+    this.textBox.setVisible(true);
+    this.textBox.setText(i18next.t(transfer ? "partyUiHandler:transfer" : "partyUiHandler:discard"));
+    // Local fork (2026-11-28): the art at its own width (wider only for a long text: its body stretches), the text after
+    // the icon. The text is measured in the party font (a headless test text cannot measure itself: 0)
+    const measured = (this.textBox as { displayWidth?: number }).displayWidth;
+    this.layout = getPartyModeButtonLayout(
+      typeof measured === "number" && Number.isFinite(measured) ? measured : 0,
+      this.legacyArt,
+    );
+    icon.setSize(this.layout.width, PARTY_MODE_BUTTON.height);
+    this.textBox.setX(this.layout.textX);
+    if (isTriplePartyLayout()) {
+      // Local fork (2026-11-27): below the bench in a triple battle (TRIPLE_PARTY_LAYOUT)
+      this.setPosition(TRIPLE_PARTY_LAYOUT.toggleButtonX, TRIPLE_PARTY_LAYOUT.toggleButtonY);
+      return;
     }
     this.setPosition(
       globalScene.currentBattle.double ? DISCARD_BUTTON_X_DOUBLES : DISCARD_BUTTON_X,

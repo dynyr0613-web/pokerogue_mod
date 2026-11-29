@@ -681,10 +681,12 @@ describe("Dev Bridge tools (2026-11-21): on real battles", () => {
   it("faint() takes the foe to 0 HP and its faint plays once the turn goes on", async () => {
     await game.classicMode.startBattle(SpeciesId.ALAKAZAM);
     const enemy = game.field.getEnemyPokemon();
-    expect(faint()).toMatch(/^E1 .+ HP 0; faints when CommandPhase ends/);
-    expect(enemy.hp).toBe(0);
+    // Local fork (2026-11-28), stage E: asked in the command menu, it waits for the turn to start (before any move)
+    expect(faint()).toMatch(/^E1 .+ faints when this turn starts, before any move/);
+    expect(enemy.hp).toBe(enemy.getMaxHp());
     game.move.select(MoveId.SPLASH);
     await game.phaseInterceptor.to("FaintPhase");
+    expect(enemy.hp).toBe(0);
     expect(enemy.isFainted()).toBe(true);
   });
 

@@ -2,8 +2,11 @@ import type { FixedBattleConfig } from "#app/battle";
 import { globalScene } from "#app/global-scene";
 import { speciesDataRegistry } from "#app/global-species-data-registry";
 import type { SpeciesFormEvolution } from "#balance/pokemon-evolutions";
+import { CHALLENGE_FIELD_SIZES } from "#data/battle-format"; // Local fork (2026-11-26)
+import type { Challenge } from "#data/challenge";
 import type { PokemonSpecies, PokemonSpeciesForm } from "#data/pokemon-species";
 import type { AbilityId } from "#enums/ability-id";
+import type { BattleType } from "#enums/battle-type";
 import { ChallengeType } from "#enums/challenge-type";
 import { Challenges } from "#enums/challenges";
 import type { MoveId } from "#enums/move-id";
@@ -15,7 +18,7 @@ import { RibbonData, type RibbonFlag } from "#system/ribbon-data";
 import type { LevelMoves } from "#types/level-moves";
 import type { DexAttrProps, DexEntry, StarterDataEntry } from "#types/save-data";
 import type { StarterSpeciesId } from "#types/starter-species-id";
-import { BooleanHolder, type NumberHolder } from "#utils/common";
+import { BooleanHolder, NumberHolder } from "#utils/common";
 import type { ValueHolder } from "#utils/value-holder";
 
 /**
@@ -404,6 +407,21 @@ export function applyChallenges(
   abilityId: ValueHolder<AbilityId>,
 ): boolean;
 
+/**
+ * Local fork (2026-11-26): apply all challenges that ask for a bigger battle field (Double / Triple Battle challenges)
+ * @param challengeType - {@linkcode ChallengeType.BATTLE_FIELD_SIZE}
+ * @param waveIndex - The wave number
+ * @param battleType - The type of the battle
+ * @param fieldSize - Holder for the field size asked for, starting at 1
+ * @returns Whether any challenge was sucessfully applied
+ */
+export function applyChallenges(
+  challengeType: ChallengeType.BATTLE_FIELD_SIZE,
+  waveIndex: number,
+  battleType: BattleType,
+  fieldSize: NumberHolder,
+): boolean;
+
 export function applyChallenges(challengeType: ChallengeType, ...args: any[]): boolean {
   let ret = false;
   globalScene.gameMode.challenges.forEach(c => {
@@ -579,6 +597,11 @@ export function applyChallenges(challengeType: ChallengeType, ...args: any[]): b
           ret ||= r;
           break;
         }
+        case ChallengeType.BATTLE_FIELD_SIZE: {
+          const r = c.applyBattleFieldSize(args[0], args[1], args[2]);
+          ret ||= r;
+          break;
+        }
         default:
           challengeType satisfies never;
           break;
@@ -586,6 +609,68 @@ export function applyChallenges(challengeType: ChallengeType, ...args: any[]): b
     }
   });
   return ret;
+}
+
+/**
+ * Local fork (2026-11-26): challenges that cannot be on together; turning one of a group on in the challenge select
+ * screen turns the others off (the Double and Triple Battle challenges). A save that has both on anyway gets the
+ * bigger field.
+ */
+const EXCLUSIVE_CHALLENGE_GROUPS: readonly (readonly Challenges[])[] = [
+  [Challenges.DOUBLE_BATTLE, Challenges.TRIPLE_BATTLE],
+];
+
+/**
+ * Local fork (2026-11-26): turns off the challenges that cannot be on together with `turnedOn`
+ * ({@linkcode EXCLUSIVE_CHALLENGE_GROUPS}).
+ * @param challenges - The run's challenges (`GameMode.challenges`)
+ * @param turnedOn - The challenge just turned on (nothing happens while its value is 0)
+ * @returns The challenges turned off
+ */
+export function turnOffExclusiveChallenges(challenges: readonly Challenge[], turnedOn: Challenge): Challenge[] {
+  if (turnedOn.value === 0) {
+    return [];
+  }
+  const rivals = new Set(
+    EXCLUSIVE_CHALLENGE_GROUPS.filter(group => group.includes(turnedOn.id))
+      .flat()
+      .filter(id => id !== turnedOn.id),
+  );
+  const turnedOff = challenges.filter(c => c !== turnedOn && rivals.has(c.id) && c.value !== 0);
+  for (const challenge of turnedOff) {
+    challenge.reset();
+  }
+  return turnedOff;
+}
+
+/**
+ * Local fork (2026-11-26): the battle field size the run's challenges ask for at a wave: 1 without the Double / Triple
+ * Battle challenges, 2 or 3 with one (the bigger one when a save has both). It is the challenge's request; the engine's
+ * cap applies where the battle format is decided (`engineFieldSize`, src/data/battle-format.ts). Draws no random number.
+ * @param waveIndex - The wave number
+ * @param battleType - The type of the battle
+ */
+export function getChallengeFieldSize(waveIndex: number, battleType: BattleType): number {
+  const fieldSize = new NumberHolder(1);
+  applyChallenges(ChallengeType.BATTLE_FIELD_SIZE, waveIndex, battleType, fieldSize);
+  return fieldSize.value;
+}
+
+/**
+ * Local fork (2026-11-26): whether the run's Double / Triple Battle challenge refuses a reward: the Lures (더블배틀코롱,
+ * 실버코롱, 골드코롱), which do nothing when every battle is double. For a Mystery Encounter's fixed rewards (벌레타입
+ * 마니아 gives 실버코롱 and 골드코롱), which skip the wave-reward filter on purpose (Hardcore still gives an encounter's
+ * fixed revives): only these challenges' refusal applies there, so nothing changes without them.
+ * @param option - The reward
+ */
+export function isRewardRefusedByFieldSizeChallenge(option: ModifierTypeOption): boolean {
+  const isValid = new BooleanHolder(true);
+  for (const challenge of globalScene.gameMode.challenges) {
+    if (challenge.value !== 0 && CHALLENGE_FIELD_SIZES[challenge.id] != null) {
+      challenge.applyWaveReward(option, isValid);
+    }
+  }
+  return !isValid.value;
 }
 
 /**

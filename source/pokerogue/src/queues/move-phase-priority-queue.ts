@@ -1,4 +1,5 @@
 import { globalScene } from "#app/global-scene";
+import type { BattlerIndex } from "#enums/battler-index";
 import type { MovePhaseTimingModifier } from "#enums/move-phase-timing-modifier";
 import type { MovePriorityInBracket } from "#enums/move-priority-in-bracket";
 import type { Pokemon } from "#field/pokemon";
@@ -46,27 +47,52 @@ export class MovePhasePriorityQueue extends DynamicPhasePriorityQueue<MovePhase>
     }
   }
 
-  public redirectMoves(removedPokemon: Pokemon, allyPokemon: Pokemon): void {
+  /**
+   * Move the single-target moves the removed Pokémon's opponents still have queued onto another Pokémon of its side.
+   * Local fork (2026-11-27): each queued move gets its own target from the one retarget rule
+   * ({@linkcode Pokemon.getRetargetFor}): in a double battle that is the removed Pokémon's one ally when active (the
+   * `allyPokemon` the callers pass, with no RNG draw), as before; in a triple battle (the Triple Battle challenge) either
+   * of the two others that are still active.
+   * @param removedPokemon - The Pokémon that fainted or left the field
+   * @param _allyPokemon - The removed Pokémon's `getAlly()` (kept for the callers; the retarget rule finds the allies)
+   */
+  public redirectMoves(removedPokemon: Pokemon, _allyPokemon: Pokemon): void {
     // failsafe: if not a double battle just return
     if (!globalScene.currentBattle.double) {
       return;
     }
 
-    // TODO: simplify later
-    if (allyPokemon?.isActive(true)) {
-      this.queue
-        .filter(
-          mp =>
-            mp.targets.length === 1
-            && mp.targets[0] === removedPokemon.getBattlerIndex()
-            && mp.pokemon.isOpponent(allyPokemon),
-        )
-        .forEach(targetingMovePhase => {
-          // TODO: this shouldn't ever be falsy
-          if (targetingMovePhase && targetingMovePhase.targets[0] !== allyPokemon.getBattlerIndex()) {
-            targetingMovePhase.targets[0] = allyPokemon.getBattlerIndex();
-          }
-        });
+    const removedIndex = removedPokemon.getBattlerIndex();
+    for (const targetingMovePhase of this.queue) {
+      if (
+        targetingMovePhase.targets.length !== 1
+        || targetingMovePhase.targets[0] !== removedIndex
+        || !targetingMovePhase.pokemon.isOpponent(removedPokemon)
+      ) {
+        continue;
+      }
+      const newTarget = removedPokemon.getRetargetFor(targetingMovePhase.pokemon);
+      if (newTarget != null) {
+        targetingMovePhase.targets[0] = newTarget.getBattlerIndex();
+      }
+    }
+  }
+
+  /**
+   * Local fork (2026-11-28), stage E review fix: point the queued moves that target battler slot `from` at slot `to`
+   * instead (a move that already targets `to` as well is left as it is). The Triple Battle challenge's lone survivor
+   * changes battler slots mid-turn (it moves into party slot 0); the moves still queued against its old slot would
+   * otherwise aim at the fainted Pokémon now standing there.
+   * @param from - The battler slot the moved Pokémon left
+   * @param to - The battler slot it now stands in
+   */
+  public remapTargets(from: BattlerIndex, to: BattlerIndex): void {
+    for (const movePhase of this.queue) {
+      const targets = movePhase.targets;
+      const i = targets.indexOf(from);
+      if (i !== -1 && !targets.includes(to)) {
+        targets[i] = to;
+      }
     }
   }
 

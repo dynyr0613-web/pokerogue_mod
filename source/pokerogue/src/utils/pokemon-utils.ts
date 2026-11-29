@@ -127,10 +127,58 @@ export function areAllies(a: BattlerIndex, b: BattlerIndex): boolean {
   if (a === BattlerIndex.ATTACKER || b === BattlerIndex.ATTACKER) {
     return false;
   }
-  return (
-    (a === BattlerIndex.PLAYER || a === BattlerIndex.PLAYER_2)
-    === (b === BattlerIndex.PLAYER || b === BattlerIndex.PLAYER_2)
-  );
+  // Local fork (2026-11-27): three slots per side (PLAYER_3), through the shared side test
+  return isPlayerBattlerIndex(a) === isPlayerBattlerIndex(b);
+}
+
+/**
+ * Local fork (2026-11-27): the number of battler slots per side (`BattlerIndex.PLAYER` .. `PLAYER_3`), the largest field
+ * the engine runs (the Triple Battle challenge)
+ */
+export const BATTLER_SLOTS_PER_SIDE = BattlerIndex.ENEMY - BattlerIndex.PLAYER;
+
+/**
+ * Local fork (2026-11-27): whether a battler index is one of the player's field slots (`PLAYER`, `PLAYER_2`,
+ * `PLAYER_3`). `false` for `ATTACKER` and for the enemy's slots. Use it instead of `index < 2` (BattlerIndex was
+ * renumbered: ENEMY is 3).
+ * @param index - The battler index
+ */
+export function isPlayerBattlerIndex(index: BattlerIndex | number): boolean {
+  return index >= BattlerIndex.PLAYER && index < BattlerIndex.ENEMY;
+}
+
+/**
+ * Local fork (2026-11-27): whether a battler index is one of the enemy's field slots (`ENEMY`, `ENEMY_2`, `ENEMY_3`)
+ * @param index - The battler index
+ */
+export function isEnemyBattlerIndex(index: BattlerIndex | number): boolean {
+  return index >= BattlerIndex.ENEMY && index <= BattlerIndex.ENEMY_3;
+}
+
+/**
+ * Local fork (2026-11-27): the field index (0, 1, 2) of a battler index on its own side: the index itself for the
+ * player, `index - ENEMY` for the enemy. Use it instead of `index % 2`. `-1` for `ATTACKER` or anything outside the
+ * six slots.
+ * @param index - The battler index
+ */
+export function fieldIndexOf(index: BattlerIndex | number): number {
+  if (isPlayerBattlerIndex(index)) {
+    return index;
+  }
+  if (isEnemyBattlerIndex(index)) {
+    return index - BattlerIndex.ENEMY;
+  }
+  return -1;
+}
+
+/**
+ * Local fork (2026-11-27): the battler index of a side's field slot: `fieldIndex` for the player, `ENEMY + fieldIndex`
+ * for the enemy
+ * @param isPlayer - Whether the slot is the player's
+ * @param fieldIndex - The field index on that side (0, 1, 2)
+ */
+export function toBattlerIndex(isPlayer: boolean, fieldIndex: number): BattlerIndex {
+  return (isPlayer ? BattlerIndex.PLAYER + fieldIndex : BattlerIndex.ENEMY + fieldIndex) as BattlerIndex;
 }
 
 /**

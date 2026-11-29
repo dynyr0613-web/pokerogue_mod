@@ -137,7 +137,8 @@ describe("Moves - Fairy Lock", () => {
     await game.move.selectEnemyMove(MoveId.SPLASH, 1);
     await game.phaseInterceptor.to("BerryPhase");
 
-    const [player1, player2, enemy1, enemy2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [player1, player2, , enemy1, enemy2] = game.scene.getField();
     expect(player1.isTrapped()).toBe(true);
     expect(player2.isTrapped()).toBe(true);
     expect(enemy1.isTrapped()).toBe(true);

@@ -1,0 +1,2 @@
+import{n as e}from"./rolldown-runtime-BsASzDio.js";var t,n,r,i,a,o,s;function init_constants(){return(init_constants=e((()=>{t=`pokerogue_sessionId`,n=2147483648,r=[10,180],i=[10,180],a=[1,4,7,152,155,158,252,255,258,387,390,393,495,498,501,650,653,656,722,725,728,810,813,816,906,909,912],o=`x0i2O7WRiANTqPmZ`,s=1e4})))()}export{t as a,o as c,n as i,r as n,a as o,s as r,init_constants as s,i as t};
+//# sourceMappingURL=constants-D20nurbr.js.map

@@ -1,5 +1,6 @@
 import { audioManager } from "#app/global-audio-manager";
 import { globalScene } from "#app/global-scene";
+import { encounterSlideDistance, showParkedArena } from "#field/battle-slot-layout"; // Local fork (2026-11-27 evening)
 import { EncounterPhase } from "#phases/encounter-phase";
 
 /**
@@ -51,9 +52,24 @@ export class NextEncounterPhase extends EncounterPhase {
       }
     }
 
+    // Local fork (2026-11-27 evening), D3 QA fix: in a triple battle's wide layout (a player's big sprite stays on the
+    // field) the new foes, their platform and a new trainer start further left and everything slides further, so they
+    // come in from off screen as at zoom 1 (the 300 px were 180 on screen at 0.6: the foes appeared at x 0 / 56 / 112);
+    // anywhere else the usual 300 px from the usual places
+    showParkedArena();
+    const incoming: ({ x: number } | null | undefined)[] = [
+      globalScene.arenaNextEnemy,
+      globalScene.currentBattle.trainer,
+      ...enemyField,
+    ];
+    if (nextEncounterVisuals && !nextEncounterVisuals.enterFromRight) {
+      incoming.push(nextEncounterVisuals);
+    }
+    const slide = encounterSlideDistance(incoming);
+
     globalScene.tweens.add({
       targets: moveTargets.flat(),
-      x: "+=300",
+      x: `+=${slide}`,
       duration: 2000,
       onComplete: () => {
         globalScene.arenaEnemy.setBiome(globalScene.arena.biomeId);

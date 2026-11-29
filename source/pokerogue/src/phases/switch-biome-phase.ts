@@ -1,6 +1,7 @@
 import { globalScene } from "#app/global-scene";
 import type { BiomeId } from "#enums/biome-id";
 import { getBiomeKey } from "#field/arena";
+import { hideParkedArenaInWide } from "#field/battle-slot-layout"; // Local fork (2026-11-27 evening)
 import { BattlePhase } from "#phases/battle-phase";
 
 export class SwitchBiomePhase extends BattlePhase {
@@ -50,6 +51,9 @@ export class SwitchBiomePhase extends BattlePhase {
         }
 
         globalScene.arenaEnemy.setX(globalScene.arenaEnemy.x - 600);
+        // Local fork (2026-11-27 evening), D3 QA fix: in a triple battle's wide layout the parked platform's 1.2x ground
+        // would show at screen x 0-133 until the next encounter slides it in; hidden till then (nothing elsewhere)
+        hideParkedArenaInWide(globalScene.arenaEnemy);
         // Capture BEFORE newArena overwrites globalScene.arena
         const previousBiome = globalScene.arena.biomeId;
         globalScene.newArena(this.nextBiome);

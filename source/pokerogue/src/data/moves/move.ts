@@ -22,6 +22,7 @@ import type { EntryHazardTag, PendingHealTag } from "#data/arena-tag";
 // Local fork (2026-11-14): custom moves. `hasGrassyEffect` (Grassy Terrain or the Garden) and the shared side-tag swap
 import { hasGrassyEffect, SWAPPABLE_SIDE_TAGS, swapSideArenaTags, WeakenMoveTypeTag } from "#data/arena-tag";
 import { MoveChargeAnim } from "#data/battle-anims";
+import { fieldPositionFor } from "#data/battle-format"; // Local fork (2026-11-27): Revival Blessing in a triple battle
 import {
   BideTag, // Local fork (2026-11-20): Bide
   CommandedTag,
@@ -1139,7 +1140,8 @@ export abstract class Move implements Localizable {
   getTargetBenefitScore(user: Pokemon, target: Pokemon, move: Move): number {
     let score = 0;
 
-    if (target.getAlly()?.getTag(BattlerTagType.COMMANDED)?.getSourcePokemon() === target) {
+    // Local fork (2026-11-27): a Tatsugiri inside a Dondozo in any ally slot (`Pokemon.isCommanding`)
+    if (target.isCommanding()) {
       return 20 * (target.isPlayer() === user.isPlayer() ? -1 : 1); // always -20 with how the AI handles this score
     }
 
@@ -1236,8 +1238,9 @@ export abstract class Move implements Localizable {
     };
 
     applyAbAttrs("VariableMovePowerAbAttr", abAttrParams);
-    const ally = source.getAlly();
-    if (ally != null) {
+    // Local fork (2026-11-27): every field ally's boost, stacking (Battery / Power Spot from two allies in a triple
+    // battle; a double battle's one ally, as before)
+    for (const ally of source.getFieldAllies()) {
       applyAbAttrs("AllyMoveCategoryPowerBoostAbAttr", { ...abAttrParams, pokemon: ally });
     }
 
@@ -1299,8 +1302,10 @@ export abstract class Move implements Localizable {
     // special moves x1.1, as power next to the gloves, by the category the caller passed
     applyCategoryBandPower(source, moveCategory, power);
 
-    if (source.getTag(HelpingHandTag)) {
-      power.value *= 1.5;
+    // Local fork (2026-11-28), stage E: x1.5 per Helping Hand (two stack only in a triple battle: HelpingHandAttr)
+    const helpingHand = source.getTag(HelpingHandTag);
+    if (helpingHand) {
+      power.value *= helpingHand.getPowerMultiplier();
     }
 
     // Local fork (2026-11-20): Me First (선취; the user: "구현: ... 선취") x1.5 on the move it used this turn
@@ -1506,7 +1511,8 @@ export abstract class Move implements Localizable {
       return false;
     }
 
-    if (this.hasAttr("HealOnAllyAttr") && target?.getAlly() === user) {
+    // Local fork (2026-11-27): aimed at any field ally (two in a triple battle)
+    if (this.hasAttr("HealOnAllyAttr") && target?.isFieldAlly(user)) {
       return false;
     }
 
@@ -2820,7 +2826,8 @@ export class VariableHealAttr extends HealAttr {
  */
 export class HealOnAllyAttr extends HealAttr {
   public override canApply(user: Pokemon, target: Pokemon, move: Move, args: any[]): boolean {
-    return target === user.getAlly() && super.canApply(user, target, move, args);
+    // Local fork (2026-11-27): either field ally heals (two in a triple battle)
+    return user.isFieldAlly(target) && super.canApply(user, target, move, args);
   }
 
   public override apply(user: Pokemon, target: Pokemon, move: Move, args: any[]): boolean {
@@ -2924,25 +2931,29 @@ export class FlameBurstAttr extends MoveEffectAttr {
    * @returns A boolean indicating whether the effect was successfully applied.
    */
   apply(_user: Pokemon, target: Pokemon, _move: Move, _args: any[]): boolean {
-    const targetAlly = target.getAlly();
-    const cancelled = new BooleanHolder(false);
-
-    if (targetAlly != null) {
+    // Local fork (2026-11-27): every field ally of the target is splashed (two in a triple battle; a double battle's
+    // one ally, as before)
+    let applied = false;
+    for (const targetAlly of target.getFieldAllies()) {
+      const cancelled = new BooleanHolder(false);
       applyAbAttrs("BlockNonDirectDamageAbAttr", { pokemon: targetAlly, cancelled });
-    }
 
-    if (cancelled.value || !targetAlly || targetAlly.switchOutStatus) {
-      return false;
-    }
+      if (cancelled.value || targetAlly.switchOutStatus) {
+        continue;
+      }
 
-    targetAlly.damageAndUpdate(Math.max(1, Math.floor((1 / 16) * targetAlly.getMaxHp())), {
-      result: HitResult.INDIRECT,
-    });
-    return true;
+      targetAlly.damageAndUpdate(Math.max(1, Math.floor((1 / 16) * targetAlly.getMaxHp())), {
+        result: HitResult.INDIRECT,
+      });
+      applied = true;
+    }
+    return applied;
   }
 
   getTargetBenefitScore(_user: Pokemon, target: Pokemon, _move: Move): number {
-    return target.getAlly() == null ? 0 : -5;
+    // Local fork (2026-11-27): -5 per field ally of the target (a double battle's one ally, as before)
+    const allyCount = target.getFieldAllies().length;
+    return allyCount === 0 ? 0 : -5 * allyCount;
   }
 }
 
@@ -4322,7 +4333,17 @@ export class AwaitCombinedPledgeAttr extends OverrideMoveEffectAttr {
 
     const overridden = args[0] as BooleanHolder;
 
-    const allyMovePhase = globalScene.phaseManager.getMovePhase(phase => phase.pokemon.isPlayer() === user.isPlayer());
+    // Local fork (2026-11-27): in a triple battle (the Triple Battle challenge) either ally's queued Pledge can combine:
+    // the first queued ally move that is another Pledge. A double battle reads the first queued move of its side, as
+    // before.
+    const allyMovePhase = globalScene.phaseManager.getMovePhase(
+      phase =>
+        phase.pokemon.isPlayer() === user.isPlayer()
+        && (user.getFieldAllies().length < 2
+          || (phase.pokemon !== user
+            && phase.move.getMove() !== move
+            && phase.move.getMove().hasAttr("AwaitCombinedPledgeAttr"))),
+    );
     if (allyMovePhase) {
       const allyMove = allyMovePhase.move.getMove();
       if (allyMove !== move && allyMove.hasAttr("AwaitCombinedPledgeAttr")) {
@@ -4339,7 +4360,9 @@ export class AwaitCombinedPledgeAttr extends OverrideMoveEffectAttr {
         );
 
         // Move the ally's MovePhase (if needed) so that the ally moves next
-        globalScene.phaseManager.forceMoveNext((phase: MovePhase) => phase.pokemon === user.getAlly());
+        // Local fork (2026-11-27): the ally whose Pledge is combined (in a triple battle not always `getAlly()`)
+        const pledgeAlly = allyMovePhase.pokemon;
+        globalScene.phaseManager.forceMoveNext((phase: MovePhase) => phase.pokemon === pledgeAlly);
 
         overridden.value = true;
         return true;
@@ -7333,9 +7356,8 @@ function getSkyDropFailure(user: Pokemon, target: Pokemon | undefined): SkyDropF
   if (target.getWeight() >= 200) {
     return "heavy";
   }
-  const hiddenByCommander =
-    globalScene.currentBattle.double
-    && target.getAlly()?.getTag(BattlerTagType.COMMANDED)?.getSourcePokemon() === target;
+  // Local fork (2026-11-27): a Dondozo in any ally slot (`Pokemon.isCommanding`)
+  const hiddenByCommander = globalScene.currentBattle.double && target.isCommanding();
   if ((target.getTag(SemiInvulnerableTag) && !canSkyDropReachSemiInvulnerable(user, target)) || hiddenByCommander) {
     return "miss";
   }
@@ -7497,6 +7519,32 @@ export class AddBattlerTagAttr extends MoveEffectAttr {
       moveChance = 100;
     }
     return Math.floor(this.getTagTargetBenefitScore() * (moveChance / 100));
+  }
+}
+
+/**
+ * Local fork (2026-11-28), stage E: Helping Hand (도우미). In a triple battle two allies can use it on the same Pokémon
+ * in one turn; the second now stacks multiplicatively (x1.5 each, x2.25 for two; `HelpingHandTag.stacks`), with its
+ * own message, as in the main series. It used to do nothing and show nothing (the tag was there already), found in
+ * stage E play. Singles have no Helping Hand, and a double battle (one ally) adds the tag exactly as before.
+ */
+export class HelpingHandAttr extends AddBattlerTagAttr {
+  constructor() {
+    super(BattlerTagType.HELPING_HAND);
+  }
+
+  override apply(user: Pokemon, target: Pokemon, move: Move, args: any[]): boolean {
+    const tag = target.getTag(HelpingHandTag);
+    if (tag == null || globalScene.currentBattle.getBattlerCount() < 3) {
+      return super.apply(user, target, move, args);
+    }
+    if (!this.canApply(user, target, move, args)) {
+      return false;
+    }
+    // (the battle RNG call a plain add makes for its turn count, so the sequence stays that of the add before this fix)
+    user.randBattleSeedIntRange(this.turnCountMin, this.turnCountMax);
+    tag.addStack(user, target);
+    return true;
   }
 }
 
@@ -8090,7 +8138,16 @@ export class RevivalBlessingAttr extends MoveEffectAttr {
         0,
         true,
       );
-      const allyPokemon = user.getAlly();
+      // Local fork (2026-11-27): in a triple battle (the Triple Battle challenge) the slot is one of the user's field
+      // slots (getAlly knows one ally only). Review fix: the revived Pokémon's own slot first (it fainted this turn and
+      // its slot is still its own), else the first fainted ally slot (a reserve revived into it); taking the first
+      // fainted slot always swapped a revived third-slot Pokémon into the middle slot when the middle one was down too
+      const enemyField = globalScene.getEnemyField();
+      const allyPokemon =
+        globalScene.currentBattle.getBattlerCount() >= 3
+          ? (enemyField.find(p => p === pokemon) ?? enemyField.find(p => p !== user && p.isFainted()))
+          : user.getAlly();
+      const tripleBattle = globalScene.currentBattle.getBattlerCount() >= 3;
       if (
         globalScene.currentBattle.double
         && globalScene.getEnemyParty().length > 1
@@ -8098,13 +8155,27 @@ export class RevivalBlessingAttr extends MoveEffectAttr {
         && (allyPokemon.isFainted() || allyPokemon === pokemon)
       ) {
         // Enemy switch phase should be removed and replaced with the revived pkmn switching in
-        globalScene.phaseManager.tryRemovePhase("SwitchSummonPhase", phase => phase.getFieldIndex() === slotIndex);
+        // Local fork (2026-11-27), review fix: in a triple battle the enemy's faint switch into the very slot the revived
+        // Pokémon is sent to (a reserve revived into a fainted slot would otherwise be switched out again by it); single
+        // and double battles keep the upstream test against the party slot
+        const targetFieldIndex = allyPokemon.getFieldIndex();
+        globalScene.phaseManager.tryRemovePhase("SwitchSummonPhase", phase =>
+          tripleBattle
+            ? !phase.isPlayer() && phase.getFieldIndex() === targetFieldIndex
+            : phase.getFieldIndex() === slotIndex,
+        );
         // If the pokemon being revived was alive earlier in the turn, cancel its move
         // TODO: check if revived pokemon shouldn't be able to move in the same turn they're brought back
         // TODO: might make sense to move this to `FaintPhase` after checking for Rev Seed (rather than handling it in the move)
         globalScene.phaseManager.getMovePhase((phase: MovePhase) => phase.pokemon === pokemon)?.cancel();
         if (user.fieldPosition === FieldPosition.CENTER) {
-          user.setFieldPosition(FieldPosition.LEFT);
+          // Local fork (2026-11-27), stage C: in a triple battle a lone user at the centre steps to its own slot's spot
+          // (the revived Pokémon takes the spot of the slot it is sent to); single and double battles as before
+          user.setFieldPosition(
+            tripleBattle
+              ? fieldPositionFor(user.getFieldIndex(), globalScene.currentBattle.getBattlerCount(), 2)
+              : FieldPosition.LEFT,
+          );
         }
         globalScene.phaseManager.unshiftNew(
           "SwitchSummonPhase",
@@ -8259,6 +8330,8 @@ export class ForceSwitchOutAttr extends MoveEffectAttr {
         );
 
         // in double battles redirect potential moves off fled pokemon
+        // Local fork (2026-11-27): the queue retargets each move by the one retarget rule (either of the two other wild
+        // Pokémon in a triple battle)
         if (globalScene.currentBattle.double && allyPokemon != null) {
           globalScene.redirectPokemonMoves(switchOutTarget, allyPokemon);
         }
@@ -8267,7 +8340,9 @@ export class ForceSwitchOutAttr extends MoveEffectAttr {
       // clear out enemy held item modifiers of the switch out target
       globalScene.clearEnemyHeldItemModifiers(switchOutTarget);
 
-      if (!allyPokemon?.isActive(true) && switchOutTarget.hp) {
+      // Local fork (2026-11-27): the battle ends only when no other wild Pokémon is active (a triple battle goes on while
+      // one of the other two is up; a double battle's one ally, as before)
+      if (switchOutTarget.getAllies().length === 0 && switchOutTarget.hp) {
         globalScene.phaseManager.pushNew("BattleEndPhase", false);
 
         if (globalScene.gameMode.hasRandomBiomes || globalScene.isNewBiome()) {
@@ -9211,15 +9286,18 @@ export class RepeatMoveAttr extends MoveEffectAttr {
     // In the event the instructed move's only target is a fainted opponent, redirect it to an alive ally if possible.
     // Normally, all yet-unexecuted move phases would swap targets after any foe faints or flees (see `redirectPokemonMoves` in `battle-scene.ts`),
     // but since Instruct adds a new move phase _after_ all that occurs, we need to handle this interaction manually.
+    // Local fork (2026-11-27): a fainted target that is not a field ally of the instructed Pokémon goes through the one
+    // retarget rule (`Pokemon.getRetargetFor`: a double battle's one ally of it, as before; either of two in a triple
+    // battle)
     const firstTarget = globalScene.getField()[moveTargets[0]];
     if (
       globalScene.currentBattle.double
       && moveTargets.length === 1
       && firstTarget.isFainted()
-      && firstTarget !== target.getAlly()
+      && !target.isFieldAlly(firstTarget)
     ) {
-      const ally = firstTarget.getAlly();
-      if (ally?.isActive()) {
+      const ally = firstTarget.getRetargetFor(target, false);
+      if (ally != null) {
         moveTargets = [ally.getBattlerIndex()];
       }
     }
@@ -9563,18 +9641,24 @@ export class AbilityCopyAttr extends MoveEffectAttr {
     );
 
     user.setTempAbility(abilityId);
-    const ally = user.getAlly();
 
     // TODO: is this the best way to check that the ally is active?
-    if (this.copyToPartner && globalScene.currentBattle?.double && ally?.hp) {
-      globalScene.phaseManager.queueMessage(
-        i18next.t("moveTriggers:copiedTargetAbility", {
-          pokemonName: getPokemonNameWithAffix(ally),
-          targetName: getPokemonNameWithAffix(target),
-          abilityName,
-        }),
-      );
-      ally.setTempAbility(abilityId);
+    // Local fork (2026-11-27): Doodle copies to every field ally with HP left (two in a triple battle; a double
+    // battle's one ally, as before)
+    if (this.copyToPartner && globalScene.currentBattle?.double) {
+      for (const ally of user.getFieldAllies()) {
+        if (!ally.hp) {
+          continue;
+        }
+        globalScene.phaseManager.queueMessage(
+          i18next.t("moveTriggers:copiedTargetAbility", {
+            pokemonName: getPokemonNameWithAffix(ally),
+            targetName: getPokemonNameWithAffix(target),
+            abilityName,
+          }),
+        );
+        ally.setTempAbility(abilityId);
+      }
     }
 
     return true;
@@ -9582,10 +9666,10 @@ export class AbilityCopyAttr extends MoveEffectAttr {
 
   public override getCondition(): MoveConditionFunc {
     return (user, target, _move) => {
-      const ally = user.getAlly();
       let ret = target.getAbility().copiable && user.getAbility().replaceable;
       if (this.copyToPartner && globalScene.currentBattle?.double) {
-        ret = ret && (!ally?.hp || ally?.getAbility().replaceable);
+        // Local fork (2026-11-27): every field ally with HP left must take the ability (a double battle's one ally)
+        ret = ret && user.getFieldAllies().every(ally => !ally.hp || ally.getAbility().replaceable);
       } else {
         ret = ret && user.getAbility().id !== target.getAbility().id;
       }
@@ -10428,8 +10512,8 @@ function getMaxEffectPokemon(user: Pokemon, side: MaxEffectSide): Pokemon[] {
   if (side === "foes") {
     return user.getOpponents();
   }
-  const ally = user.getAlly();
-  return [user, ...(ally?.isActive(true) ? [ally] : [])].filter(p => !p.isFainted());
+  // Local fork (2026-11-27): the user and every active ally (two in a triple battle; a double battle's one ally)
+  return [user, ...user.getAllies()].filter(p => !p.isFainted());
 }
 
 /**
@@ -11990,7 +12074,9 @@ export function initMoves() {
       .attr(AddBattlerTagAttr, BattlerTagType.TAUNT, false, true, 4)
       .reflectable(),
     new StatusMove(MoveId.HELPING_HAND, PokemonType.NORMAL, -1, 20, -1, 5, 3)
-      .attr(AddBattlerTagAttr, BattlerTagType.HELPING_HAND)
+      // Local fork (2026-11-28), stage E: stacks multiplicatively in a triple battle (HelpingHandAttr); upstream's
+      // "should stack multiplicatively if used multiple times in 1 turn" (.edgeCase()) stays for singles / doubles
+      .attr(HelpingHandAttr)
       .ignoresSubstitute()
       .target(MoveTarget.NEAR_ALLY)
       .condition(failIfSingleBattle)
@@ -13169,7 +13255,8 @@ export function initMoves() {
       .target(MoveTarget.USER_AND_ALLIES)
       .condition(
         (user, _target, _move) =>
-          !![user, user.getAlly()]
+          // Local fork (2026-11-27): the user and every field ally (two in a triple battle)
+          !![user, ...user.getFieldAllies()]
             .filter(p => p?.isActive())
             .find(p => !![AbilityId.PLUS, AbilityId.MINUS].find(a => p?.hasAbility(a, false))),
       ),
@@ -13509,7 +13596,8 @@ export function initMoves() {
       .target(MoveTarget.USER_AND_ALLIES)
       .condition(
         (user, _target, _move) =>
-          !![user, user.getAlly()]
+          // Local fork (2026-11-27): the user and every field ally (two in a triple battle)
+          !![user, ...user.getFieldAllies()]
             .filter(p => p?.isActive())
             .find(p => !![AbilityId.PLUS, AbilityId.MINUS].find(a => p?.hasAbility(a, false))),
       ),

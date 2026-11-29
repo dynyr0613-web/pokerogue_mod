@@ -7,6 +7,7 @@ import { addBBCodeTextObject } from "#ui/text";
 import { hasSpecialWrapSpace, wrapTextAtSpaces } from "#ui/utils/text-wrap";
 import { fixedInt, getFrameMs } from "#utils/common";
 import { addMask } from "#utils/mask-utils";
+import { maskPlayerNames, unmaskPlayerNames } from "#utils/player-name-mask";
 import type BBCodeText from "phaser4-rex-plugins/plugins/bbcodetext";
 
 /** Local fork (2026-11-10): what {@linkcode MessageUiHandler.startOverflowScroll} changed, to undo it */
@@ -132,12 +133,9 @@ export abstract class MessageUiHandler extends AwaitableUiHandler {
     const fadeMap = new Map<number, number>();
     const actionPattern = /@(c|d|s|f)\{(.*?)\}/;
     let actionMatch: RegExpExecArray | null;
-    const pokename: string[] = [];
-    const repname = ["#POKEMON1", "#POKEMON2"];
-    for (let p = 0; p < globalScene.getPlayerField().length; p++) {
-      pokename.push(globalScene.getPlayerField()[p].getNameToRender());
-      text = text.split(pokename[p]).join(repname[p]);
-    }
+    // Local fork (2026-11-27): one placeholder per field slot (three in triples), see player-name-mask.ts
+    const pokename = globalScene.getPlayerField().map(p => p.getNameToRender());
+    text = maskPlayerNames(text, pokename);
     while ((actionMatch = actionPattern.exec(text))) {
       switch (actionMatch[1]) {
         case "c":
@@ -156,9 +154,7 @@ export abstract class MessageUiHandler extends AwaitableUiHandler {
       text = text.slice(0, actionMatch.index) + text.slice(actionMatch.index + actionMatch[2].length + 4);
     }
 
-    for (let p = 0; p < globalScene.getPlayerField().length; p++) {
-      text = text.split(repname[p]).join(pokename[p]);
-    }
+    text = unmaskPlayerNames(text, pokename);
     if (text) {
       if (hasSpecialWrapSpace(text)) {
         const wordWrapWidth = this.message.style.wordWrapWidth ?? this.wordWrapWidth;

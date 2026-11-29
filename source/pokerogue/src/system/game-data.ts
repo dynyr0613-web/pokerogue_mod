@@ -29,6 +29,7 @@ import {
 } from "#data/pokemon-marks";
 import type { PokemonSpecies } from "#data/pokemon-species";
 import { loadPositionalTag } from "#data/positional-tags/load-positional-tag";
+import { isSessionEditedBySessionEditor, runLeavesClearRecords } from "#data/session-editor-flags"; // Local fork (2026-11-22)
 import { AbilityAttr } from "#enums/ability-attr";
 import { BattleType } from "#enums/battle-type";
 import { ChallengeType } from "#enums/challenge-type";
@@ -57,6 +58,8 @@ import { version } from "#package.json";
 import type { Variant } from "#sprites/variant";
 import { achvs, dexCollectionAchvs, markCollectionAchvs } from "#system/achv";
 import { ArenaData, type SerializedArenaData } from "#system/arena-data";
+// Local fork (2026-11-27): the six-slot battler index layout of sessions
+import { BATTLER_INDEX_LAYOUT, migrateSessionBattlerIndexLayout } from "#system/battler-index-layout";
 import { ChallengeData } from "#system/challenge-data";
 import { EggData } from "#system/egg-data";
 import { GameStats } from "#system/game-stats";
@@ -900,6 +903,10 @@ export class GameData {
       forkOfferedMintNatures: [
         ...(globalScene.forkOfferedMintNaturesAtWaveStart ?? globalScene.forkOfferedMintNatures),
       ],
+      // Local fork (2026-11-22): a run the Session Editor saved stays one (session-editor-flags.ts); left out otherwise
+      editedBySessionEditor: globalScene.editedBySessionEditor || undefined,
+      // Local fork (2026-11-27): the six-slot battler index layout (battler-index-layout.ts), on every save
+      battlerIndexLayout: BATTLER_INDEX_LAYOUT,
     } as SessionSaveData;
   }
 
@@ -1012,6 +1019,9 @@ export class GameData {
     }
 
     globalScene.gameMode = getGameMode(fromSession.gameMode || GameModes.CLASSIC);
+    // Local fork (2026-11-22): whether the Session Editor saved the run, before anything below can validate an
+    // achievement (session-editor-flags.ts)
+    globalScene.editedBySessionEditor = isSessionEditedBySessionEditor(fromSession);
     if (fromSession.challenges) {
       globalScene.gameMode.challenges = fromSession.challenges.map(c => c.toChallenge());
     }
@@ -1048,7 +1058,8 @@ export class GameData {
     globalScene.money = Math.floor(fromSession.money || 0);
     globalScene.updateMoneyText();
 
-    if (globalScene.money > this.gameStats.highestMoney) {
+    // Local fork (2026-11-22), review fix: money set by the Session Editor is no record (session-editor-flags.ts)
+    if (globalScene.money > this.gameStats.highestMoney && runLeavesClearRecords()) {
       this.gameStats.highestMoney = globalScene.money;
     }
 
@@ -1250,6 +1261,15 @@ export class GameData {
     // If the value is able to *not exist*, it should say so in the code
     const rawData = JSON.parse(dataStr);
     applySessionVersionMigration(rawData);
+    // Local fork (2026-11-27): a session saved before the Triple Battle challenge's BattlerIndex renumbering has its
+    // battler indexes moved to the six-slot layout, once (battler-index-layout.ts); every load path comes through here
+    // Local fork (2026-11-28), stage E review fix: a session moved here also takes this edition's version. Some paths
+    // write the parsed session back as it is (the load list naming an unnamed slot, Save and Quit on the first wave of a
+    // continued run), and with its old `editionVersion` the 1.2.0 app would open that session in the new numbers and
+    // save it without the marker (moved a second time when it came back); stamped, 1.2.0 refuses it (A3)
+    if (migrateSessionBattlerIndexLayout(rawData) && !isNewerEditionVersion(rawData.editionVersion)) {
+      rawData.editionVersion = EDITION_VERSION;
+    }
 
     for (const [k, v] of Object.entries(rawData)) {
       switch (k) {
@@ -1717,6 +1737,10 @@ export class GameData {
   }
 
   setPokemonSeen(pokemon: Pokemon, incrementCount = true, trainer = false): void {
+    // Local fork (2026-11-22): a Pokémon the Session Editor made or changed records nothing (session-editor-flags.ts)
+    if (pokemon.sessionEditorEdited) {
+      return;
+    }
     // Some Mystery Encounters block updates to these stats
     if (
       globalScene.currentBattle?.isBattleMysteryEncounter()
@@ -1780,6 +1804,11 @@ export class GameData {
   }
 
   public registerMarks(marks: readonly PokemonMark[], owner?: Pokemon | SpeciesId, validate = true): void {
+    // Local fork (2026-11-22): a Pokémon the Session Editor made or changed keeps its marks and ribbons, but they join
+    // no collection (session-editor-flags.ts)
+    if (typeof owner === "object" && owner.sessionEditorEdited) {
+      return;
+    }
     for (const mark of marks) {
       this.markCounts[mark] = (this.markCounts[mark] ?? 0) + 1;
     }
@@ -1804,6 +1833,11 @@ export class GameData {
     fromEgg = false,
     showMessage = true,
   ): Promise<boolean> {
+    // Local fork (2026-11-22): a Pokémon the Session Editor made or changed records nothing: no Pokédex entry, ability
+    // or nature unlock, and its marks join no collection (session-editor-flags.ts)
+    if (pokemon.sessionEditorEdited) {
+      return false;
+    }
     // If incrementCount === false (not a catch scenario), only update the pokemon's dex data if the Pokemon has already been marked as caught in dex
     // Prevents form changes, nature changes, etc. from unintentionally updating the dex data of a "rental" pokemon
     const speciesRootForm = pokemon.species.getRootSpeciesId();

@@ -740,8 +740,8 @@ export class PostDefendStatStageChangeAbAttr extends PostDefendAbAttr {
     }
 
     if (this.allOthers) {
-      const ally = pokemon.getAlly();
-      const otherPokemon = ally == null ? pokemon.getOpponents() : pokemon.getOpponents().concat([ally]);
+      // Local fork (2026-11-27): every field ally (two in a triple battle; a double battle's one ally, as before)
+      const otherPokemon = pokemon.getOpponents().concat(pokemon.getFieldAllies());
       for (const other of otherPokemon) {
         globalScene.phaseManager.unshiftNew("StatStageChangePhase", {
           battlerIndex: other.getBattlerIndex(),
@@ -2742,13 +2742,17 @@ export class PostSummonAllyHealAbAttr extends PostSummonAbAttr {
     this.showAnim = showAnim;
   }
 
+  // Local fork (2026-11-27): every active ally (Hospitality heals both allies in a triple battle; a double battle's one
+  // ally, as before)
   override canApply({ pokemon }: AbAttrBaseParams): boolean {
-    return pokemon.getAlly()?.isActive(true) ?? false;
+    return pokemon.getAllies().length > 0;
   }
 
   override apply({ pokemon, simulated }: AbAttrBaseParams): void {
-    const target = pokemon.getAlly();
-    if (!simulated && target != null) {
+    if (simulated) {
+      return;
+    }
+    for (const target of pokemon.getAllies()) {
       globalScene.phaseManager.unshiftNew(
         "PokemonHealPhase",
         target.getBattlerIndex(),
@@ -2770,13 +2774,17 @@ export class PostSummonAllyHealAbAttr extends PostSummonAbAttr {
  * whether this is a positive or negative change
  */
 export class PostSummonClearAllyStatStagesAbAttr extends PostSummonAbAttr {
+  // Local fork (2026-11-27): every active ally (Curious Medicine resets both allies in a triple battle, as in the main
+  // series' "all allies"; a double battle's one ally, as before)
   override canApply({ pokemon }: AbAttrBaseParams): boolean {
-    return pokemon.getAlly()?.isActive(true) ?? false;
+    return pokemon.getAllies().length > 0;
   }
 
   override apply({ pokemon, simulated }: AbAttrBaseParams): void {
-    const target = pokemon.getAlly();
-    if (!simulated && target != null) {
+    if (simulated) {
+      return;
+    }
+    for (const target of pokemon.getAllies()) {
       for (const s of BATTLE_STATS) {
         target.setStatStage(s, 0);
       }
@@ -3038,7 +3046,9 @@ export class PostSummonCopyAllyStatsAbAttr extends PostSummonAbAttr {
       return false;
     }
 
-    const ally = pokemon.getAlly();
+    // Local fork (2026-11-27): one ally only, the nearest active one (the Triple Battle challenge: slot 1 for the side
+    // slots, slot 0 first for the middle; a double battle's one ally, as before)
+    const ally = pokemon.getNearestAlly();
     if (!ally?.isActive(true)) {
       return false;
     }
@@ -3186,14 +3196,12 @@ export class CommanderAbAttr extends AbAttr {
     // If the ally Dondozo is fainted or was previously "commanded" by
     // another Pokemon, this effect cannot apply.
     // TODO: Should this work with X + Dondozo fusions?
-    const ally = pokemon.getAlly();
-    return (
-      globalScene.currentBattle?.double
-      && ally != null
-      && ally.isActive(true)
-      && ally.species.speciesId === SpeciesId.DONDOZO
-      && !(ally.isFainted() || ally.getTag(BattlerTagType.COMMANDED))
-    );
+    // Local fork (2026-11-27): a Dondozo in any ally slot (the user: "Commander works with a Dondozo in any ally slot"):
+    // the first free one in field order (`Pokemon.getCommandableDondozo`; a double battle's one ally, as before).
+    // Review fix: and only while this Tatsugiri is not inside a Dondozo already (`isCommanding`), else a triple battle's
+    // second Dondozo took it too whenever Commander was applied again (another Pokémon sent out). A double battle is
+    // unchanged: there the one ally's own tag already stops it
+    return !!globalScene.currentBattle?.double && !pokemon.isCommanding() && pokemon.getCommandableDondozo() != null;
   }
 
   override apply({ pokemon, simulated }: AbAttrBaseParams): void {
@@ -3203,7 +3211,7 @@ export class CommanderAbAttr extends AbAttr {
       // Play an animation of the source jumping into the ally Dondozo's mouth
       globalScene.triggerPokemonBattleAnim(pokemon, PokemonAnimType.COMMANDER_APPLY);
       // Apply boosts from this effect to the ally Dondozo
-      pokemon.getAlly()?.addTag(BattlerTagType.COMMANDED, 0, MoveId.NONE, pokemon.id);
+      pokemon.getCommandableDondozo()?.addTag(BattlerTagType.COMMANDED, 0, MoveId.NONE, pokemon.id);
       // Cancel the source Pokemon's next move (if a move is queued)
       globalScene.phaseManager.tryRemovePhase("MovePhase", phase => phase.pokemon === pokemon);
     }
@@ -4388,31 +4396,53 @@ export class PostTurnStatusHealAbAttr extends PostTurnAbAttr {
  */
 export class PostTurnResetStatusAbAttr extends PostTurnAbAttr {
   private readonly allyTarget: boolean;
-  private target: Pokemon | undefined;
+  /**
+   * Local fork (2026-11-27): the roll an ally target must pass, per ally (Healer: 1 in 2, `randSeedInt(2) === 1`, the
+   * roll it made in its condition before), or `undefined` for none
+   */
+  private readonly allyChance: (() => boolean) | undefined;
+  /** Local fork (2026-11-27): the Pokémon whose status is cured this time (several allies in a triple battle) */
+  private targets: Pokemon[] = [];
 
-  constructor(allyTarget = false) {
+  constructor(allyTarget = false, allyChance?: () => boolean) {
     super(true);
     this.allyTarget = allyTarget;
+    this.allyChance = allyChance;
+  }
+
+  /**
+   * Local fork (2026-11-27): whether the ally roll ({@linkcode allyChance}) passes for one ally
+   * @returns `true` without a roll
+   */
+  public rollAllyChance(): boolean {
+    return this.allyChance?.() ?? true;
   }
 
   override canApply({ pokemon }: AbAttrBaseParams): boolean {
-    if (this.allyTarget) {
-      this.target = pokemon.getAlly();
-    } else {
-      this.target = pokemon;
-    }
-
-    const effect = this.target?.status?.effect;
-    return !!effect && effect !== StatusEffect.FAINT;
+    // Local fork (2026-11-27): an ally target is every field ally, each rolled on its own (the user's rules for the
+    // Triple Battle challenge: "Healer (each ally independently)"). In a double battle this is the one ally with the
+    // one roll, in the same order as before (the roll, then the status check)
+    const candidates = this.allyTarget ? pokemon.getFieldAllies().filter(() => this.rollAllyChance()) : [pokemon];
+    this.targets = candidates.filter(p => {
+      const effect = p.status?.effect;
+      return !!effect && effect !== StatusEffect.FAINT;
+    });
+    return this.targets.length > 0;
   }
 
   override apply({ simulated }: AbAttrBaseParams): void {
-    if (!simulated && this.target?.status) {
+    if (simulated) {
+      return;
+    }
+    for (const target of this.targets) {
+      if (!target.status) {
+        continue;
+      }
       globalScene.phaseManager.queueMessage(
-        getStatusEffectHealText(this.target.status?.effect, getPokemonNameWithAffix(this.target)),
+        getStatusEffectHealText(target.status?.effect, getPokemonNameWithAffix(target)),
       );
-      this.target.resetStatus(false);
-      this.target.updateInfo();
+      target.resetStatus(false);
+      target.updateInfo();
     }
   }
 }
@@ -4863,15 +4893,14 @@ export class PostDancingMoveAbAttr extends PostMoveUsedAbAttr {
 
     // Attempt to redirect to the prior target's partner if fainted and not our own ally.
     // TODO: There should _really_ be a helper for this...
+    // Local fork (2026-11-27): through the one retarget rule (`Pokemon.getRetargetFor`): a double battle's one ally of
+    // the fainted target, as before; either of the two in a triple battle
     const firstTarget = globalScene.getField()[targets[0]];
-    const ally = firstTarget.getAlly();
-    if (
-      globalScene.currentBattle.double
-      && firstTarget.isFainted()
-      && firstTarget.isOpponent(pokemon)
-      && ally?.isActive()
-    ) {
-      return [ally.getBattlerIndex()];
+    if (globalScene.currentBattle.double && firstTarget.isFainted() && firstTarget.isOpponent(pokemon)) {
+      const retarget = firstTarget.getRetargetFor(pokemon, false);
+      if (retarget != null) {
+        return [retarget.getBattlerIndex()];
+      }
     }
 
     return targets.slice();
@@ -5294,7 +5323,8 @@ export class PostFaintContactDamageAbAttr extends PostFaintAbAttr {
 export class PostFaintHPDamageAbAttr extends PostFaintAbAttr {
   override apply({ simulated, pokemon, move, attacker }: PostFaintAbAttrParams): void {
     // return early if the user died to indirect damage, target has magic guard or was KO'd by an ally
-    if (!move || !attacker || simulated || attacker.getAlly() === pokemon) {
+    // Local fork (2026-11-27): KO'd by any field ally (two in a triple battle)
+    if (!move || !attacker || simulated || attacker.isFieldAlly(pokemon)) {
       return;
     }
 
@@ -6360,12 +6390,16 @@ class ForceSwitchOutHelper {
           true,
           500,
         );
+        // Local fork (2026-11-27): the queue retargets each move by the one retarget rule (either of the two other
+        // wild Pokémon in a triple battle)
         if (globalScene.currentBattle.double && allyPokemon != null) {
           globalScene.redirectPokemonMoves(switchOutTarget, allyPokemon);
         }
       }
 
-      if (!allyPokemon?.isActive(true)) {
+      // Local fork (2026-11-27): the battle ends only when no other wild Pokémon is active (a triple battle goes on
+      // while one of the other two is up; a double battle's one ally, as before)
+      if (switchOutTarget.getAllies().length === 0) {
         globalScene.clearEnemyHeldItemModifiers();
 
         if (switchOutTarget.hp) {

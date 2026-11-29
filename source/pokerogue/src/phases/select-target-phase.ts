@@ -1,5 +1,5 @@
 import { globalScene } from "#app/global-scene";
-import type { BattlerIndex } from "#enums/battler-index";
+import { BattlerIndex } from "#enums/battler-index";
 import { Command } from "#enums/command";
 import { UiMode } from "#enums/ui-mode";
 import { getSlotMove } from "#moves/move-transform"; // Local fork (2026-11-16): Z / Max moves
@@ -29,12 +29,13 @@ export class SelectTargetPhase extends PokemonPhase {
     // Local fork (2026-11-16): Z / Max moves. The user's slot's derived move (a converted slot's target is its own);
     // the UI handler is still given the slot's original id and resolves it the same way
     const move = getSlotMove(user, moveId);
-    const ally = user.getAlly();
+    // Local fork (2026-11-27): the first field ally that has not fainted (a triple battle has two; a double battle's one
+    // ally, as before)
+    const ally = user.getFieldAllies().find(p => !p.isFainted());
     const shouldDefaultToAlly =
       globalScene.currentBattle.double // formatting
       && move.allyTargetDefault
-      && ally != null
-      && !ally.isFainted();
+      && ally != null;
     const defaultTargets = shouldDefaultToAlly ? [ally.getBattlerIndex()] : undefined;
 
     globalScene.ui.setMode(
@@ -47,7 +48,13 @@ export class SelectTargetPhase extends PokemonPhase {
         // TODO: Denest and make less jank
 
         // TODO: when would this occur?
-        if (targets[0]) {
+        // Local fork (2026-11-27), review fix: in a triple battle (the Triple Battle challenge only) any chosen target,
+        // `BattlerIndex.PLAYER` (0) included. Single and double battles keep `if (targets[0])`, which skips the check
+        // for a move aimed at slot 0 (an upstream quirk: Pollen Puff from slot 1 at a heal-blocked slot 0 is accepted)
+        if (
+          targets.length > 0
+          && (targets[0] !== BattlerIndex.PLAYER || globalScene.currentBattle.getBattlerCount() >= 3)
+        ) {
           const restrictingTag = user.getTargetRestrictingTag(moveId, fieldSide[targets[0]]);
           if (restrictingTag) {
             globalScene.phaseManager.queueMessage(restrictingTag.selectionDeniedText(user, moveId));
@@ -61,8 +68,9 @@ export class SelectTargetPhase extends PokemonPhase {
         } else {
           turnCommand.targets = targets;
         }
-        if (turnCommand.command === Command.BALL && this.fieldIndex) {
-          globalScene.currentBattle.turnCommands[this.fieldIndex - 1]!.skip = true;
+        // Local fork (2026-11-27): every earlier slot of the player's field (two in a triple battle)
+        if (turnCommand.command === Command.BALL) {
+          globalScene.currentBattle.skipPlayerCommandsBefore(this.fieldIndex);
         }
         this.end();
       },

@@ -16,6 +16,7 @@ import type { SpriteSet } from "#enums/sprite-set";
 import type { TypeHints } from "#enums/type-hints";
 import type { UiTheme } from "#enums/ui-theme";
 import type { UiWindowStyle } from "#enums/ui-window-style";
+import type { MoveWindowStyleId } from "#ui/move-window/move-window-style-ids";
 
 interface MetaSettings {
   gameVersion: string;
@@ -68,6 +69,17 @@ export interface DisplaySettings {
   hideUsername: boolean;
   language?: string;
   moneyFormat: MoneyFormat;
+  /**
+   * Local fork (2026-11-27): move window styles. The look of the fight menu ("기술 창"; `src/ui/move-window/styles`):
+   * "table" (표 목록, the default) or "classic" (the 1.2.0 window); any other saved value is the table
+   */
+  moveWindowStyle: MoveWindowStyleId;
+  /**
+   * Local fork (2026-11-27): 기술 정보 카드 (on by default). Whether holding the info key (C / Stats) in the fight menu
+   * opens the move detail card above the menu instead of covering the move names
+   * (`src/ui/move-window/move-detail-card.ts`), on both looks
+   */
+  moveDetailCard: boolean;
   shopCursorTarget: ShopCursorTarget;
   shopOverlayOpacity: number;
   showArenaFlyout: boolean;
@@ -115,6 +127,12 @@ export interface SettingsUiItem<K = AnySettingKey> {
   requiresReload?: boolean;
   /** Whether the setting is only available on devices supporting touchscreen. */
   touchscreenOnly?: boolean;
+  /**
+   * Local fork (2026-11-27): the option a saved value shows as on the settings screen, when that is not the value
+   * itself (e.g. "기술 창": a value saved by the 11-27 trial builds shows as 표 목록). Only for showing: nothing is saved until the
+   * player changes the option
+   */
+  resolveValue?: (value: unknown) => unknown;
   /**
    * Specifies the behavior when navigating left/right at the boundaries of the option:
    *

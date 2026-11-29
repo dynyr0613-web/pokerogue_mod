@@ -161,7 +161,9 @@ const SLOT_TABLE: readonly SlotRow[] = [
   slotRow(42, "EMPOLEON", null, "NONE", ["TORRENT", "OVERAWE", "COMPETITIVE"]),
   slotRow(43, "KRICKETUNE", null, "NONE", ["SWARM", "LAST_STAND", "TECHNICIAN"]),
   slotRow(44, "ROTOM", "fan", "NONE", ["LEVITATE", "AERILATE", "NONE"]),
-  slotRow(45, "HEATRAN", "mega", "NONE", ["FLASH_FIRE", "FLASH_FIRE", "DESOLATE_LAND"], true),
+  // Local fork (2026-11-26): ability 1 is the revealed Water Compaction now (was the placeholder Flash Fire); the D12
+  // ability stays in the hidden slot (custom-mega-abilities-1126.test.ts)
+  slotRow(45, "HEATRAN", "mega", "NONE", ["WATER_COMPACTION", "WATER_COMPACTION", "DESOLATE_LAND"], true),
   slotRow(46, "BLOODMOON_URSALUNA", null, "NONE", ["MINDS_EYE", "GRIT", "NONE"]),
 ];
 

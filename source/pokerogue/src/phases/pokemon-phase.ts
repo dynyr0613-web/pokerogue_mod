@@ -2,10 +2,12 @@ import { globalScene } from "#app/global-scene";
 import { BattlerIndex } from "#enums/battler-index";
 import type { Pokemon } from "#field/pokemon";
 import { FieldPhase } from "#phases/field-phase";
+import { fieldIndexOf, isPlayerBattlerIndex } from "#utils/pokemon-utils";
 
 export abstract class PokemonPhase extends FieldPhase {
   /**
-   * The battler index this phase refers to, or the pokemon ID if greater than 3.
+   * The battler index this phase refers to, or the pokemon ID if greater than 5 (`BattlerIndex.ENEMY_3`; local fork
+   * (2026-11-27): six battler slots).
    * TODO: Make this either use IDs or `BattlerIndex`es, not a weird mix of both
    */
   protected battlerIndex: BattlerIndex | number;
@@ -30,13 +32,16 @@ export abstract class PokemonPhase extends FieldPhase {
     }
 
     this.battlerIndex = battlerIndex;
-    this.player = battlerIndex < 2;
-    this.fieldIndex = battlerIndex % 2;
+    // Local fork (2026-11-27): BattlerIndex was renumbered for the Triple Battle challenge (ENEMY = 3), so the side and
+    // the field index come from the shared helpers instead of `< 2` / `% 2`. A Pokémon id (above ENEMY_3) keeps what it
+    // always got: not the player's, field index `id % 2`
+    this.player = isPlayerBattlerIndex(battlerIndex);
+    this.fieldIndex = battlerIndex > BattlerIndex.ENEMY_3 ? battlerIndex % 2 : fieldIndexOf(battlerIndex);
   }
 
   // TODO: This should have `undefined` in its signature
   getPokemon(): Pokemon {
-    if (this.battlerIndex > BattlerIndex.ENEMY_2) {
+    if (this.battlerIndex > BattlerIndex.ENEMY_3) {
       return globalScene.getPokemonById(this.battlerIndex)!;
     }
     return globalScene.getField()[this.battlerIndex]!;

@@ -7,13 +7,14 @@ import {
   getEndlessEnemyLevelFactor,
   getEndlessLevelBonus,
 } from "#balance/endless-level-scaling";
+import { ENGINE_MAX_FIELD_SIZE, type FieldSize, wildEnemyCount } from "#data/battle-format"; // Local fork (2026-11-26)
 import { isDailyFinalBoss } from "#data/daily-seed-utils";
 import { isEndlessRaidWave } from "#data/endless-raid";
 import { ArenaTagType } from "#enums/arena-tag-type";
 import { BattleType } from "#enums/battle-type";
 import { BattlerIndex } from "#enums/battler-index";
 import { BiomeId } from "#enums/biome-id";
-import type { Command } from "#enums/command";
+import { Command } from "#enums/command";
 import { MoveId } from "#enums/move-id";
 import type { MoveStyle } from "#enums/move-style";
 import { MysteryEncounterMode } from "#enums/mystery-encounter-mode";
@@ -85,7 +86,38 @@ export class Battle {
   public enemyLevels: number[] | undefined;
   public enemyParty: EnemyPokemon[] = [];
   public seenEnemyPartyMemberIds: Set<number> = new Set<number>();
-  public double: boolean;
+  /**
+   * Local fork (2026-11-26): how many Pokémon stand on each side's field: 1 single, 2 double, 3 triple (the Triple Battle
+   * challenge; local fork (2026-11-27): the engine runs three per side since stage B, `ENGINE_MAX_FIELD_SIZE` in
+   * src/data/battle-format.ts)
+   */
+  public fieldSize: FieldSize = 1;
+  /**
+   * Local fork (2026-11-26): the field size the run's challenges asked for at this battle's wave (1 without the Double /
+   * Triple Battle challenges)
+   */
+  public readonly challengeFieldSize: number;
+  /**
+   * Local fork (2026-11-26): the number of wild Pokémon at the start of this battle's enemy party that are a challenge
+   * boss wave's boss; the rest of the field are normal wild Pokémon (the user: "보스 웨이브(10의 배수 야생 보스): 보스 1 +
+   * 일반 야생 포켓몬"). `Infinity` (no limit) everywhere else.
+   */
+  private readonly wildBossLimit: number = Number.POSITIVE_INFINITY;
+
+  /**
+   * Whether two or more Pokémon stand on each side's field. Local fork (2026-11-26): kept as `fieldSize >= 2` for every
+   * existing double-battle check; setting it `true` keeps a triple field, `false` makes the field single.
+   */
+  public get double(): boolean {
+    return this.fieldSize >= 2;
+  }
+  public set double(value: boolean) {
+    if (!value) {
+      this.fieldSize = 1;
+    } else if (this.fieldSize < 2) {
+      this.fieldSize = 2;
+    }
+  }
   public started = false;
   public enemySwitchCounter = 0;
   public turn = 0;
@@ -137,14 +169,24 @@ export class Battle {
 
   constructor(
     gameMode: GameMode,
-    { waveIndex, battleType, trainer, mysteryEncounterType, double = false }: NewBattleResolvedProps,
+    {
+      waveIndex,
+      battleType,
+      trainer,
+      mysteryEncounterType,
+      double = false,
+      fieldSize,
+      challengeFieldSize = 1,
+    }: NewBattleResolvedProps,
   ) {
     this.gameMode = gameMode;
     this.waveIndex = waveIndex;
     this.battleType = battleType;
     this.trainer = trainer ?? null;
     this.mysteryEncounterType = mysteryEncounterType;
-    this.double = double;
+    // Local fork (2026-11-26): the field size `BattleScene.checkIsDouble` decided, else 1 or 2 from `double`
+    this.fieldSize = fieldSize ?? (double ? 2 : 1);
+    this.challengeFieldSize = challengeFieldSize;
 
     // Local fork (2026-11-08): a standard Endless / Spliced Endless trainer battle (new or reloaded, not a Mystery
     // Encounter's trainer) fills the trainer's party up to the wave's minimum size (endless-trainer-party.ts)
@@ -152,21 +194,53 @@ export class Battle {
       trainer.forkEndlessFillWave = waveIndex;
     }
 
+    // Local fork (2026-11-26): under the Double / Triple Battle challenge a lone trainer sends out a full field at once,
+    // so its party has at least one member per field slot (the user: "혼자인 트레이너는 2·3마리를 동시에 내보내고 파티를
+    // 최소 2·3마리로 채운다"); a pair trainer already has two
+    if (trainer && battleType === BattleType.TRAINER && challengeFieldSize > 1) {
+      trainer.challengeMinPartySize = this.fieldSize;
+    }
+
+    // Local fork (2026-11-17): the raid is two against one: a double battle with a single boss (endless-raid.ts).
+    // Local fork (2026-11-26): one wild Pokémon per field slot (wildEnemyCount, src/data/battle-format.ts), and under a
+    // challenge the final boss stays alone against the player's full field (the user: "최종 보스: 1페이즈부터 2대1·3대1")
+    const wildCount = wildEnemyCount({
+      fieldSize: this.fieldSize,
+      isRaidWave: isEndlessRaidWave(gameMode, waveIndex),
+      isFinalWave: gameMode.isWaveFinal(waveIndex),
+      challengeFieldSize,
+    });
+    // Local fork (2026-11-26): a boss wave under the challenge is one boss and normal wild Pokémon (the user: "보스
+    // 웨이브(10의 배수 야생 보스): 보스 1 + 일반 야생 포켓몬"), who take the wave's normal wild level
+    if (battleType === BattleType.WILD && challengeFieldSize > 1 && gameMode.isBoss(waveIndex) && wildCount > 1) {
+      this.wildBossLimit = 1;
+    }
+
     this.enemyLevels =
       battleType === BattleType.TRAINER
         ? trainer?.getPartyLevels(this.waveIndex)
         : // TODO: Remove array.fill.map
-          // Local fork (2026-11-17): the raid is two against one: a double battle with a single boss (endless-raid.ts)
-          new Array(double && !isEndlessRaidWave(gameMode, waveIndex) ? 2 : 1)
-            .fill(null)
-            .map(() => this.getLevelForWave());
+          new Array(wildCount).fill(null).map((_, e) => this.getLevelForWave(!this.isWildBossSlot(e)));
+  }
+
+  /**
+   * Local fork (2026-11-26): whether the wild Pokémon at `index` of a new wild battle may be the wave's boss: every one
+   * of them, except the normal wild Pokémon beside a challenge boss wave's boss ({@linkcode wildBossLimit})
+   * @param index - The index in the enemy party
+   */
+  public isWildBossSlot(index: number): boolean {
+    return index < this.wildBossLimit;
   }
 
   public get isClassicFinalBoss(): boolean {
     return this.gameMode.isClassic && this.gameMode.isWaveFinal(this.waveIndex);
   }
 
-  public getLevelForWave(): number {
+  /**
+   * @param asNormalWild - Local fork (2026-11-26): the level of a normal wild Pokémon of this wave even on a boss wave
+   * (the normal wild Pokémon beside a challenge boss wave's boss); `false` (the default) as before
+   */
+  public getLevelForWave(asNormalWild = false): number {
     if (isDailyFinalBoss(this.waveIndex)) {
       return DAILY_BOSS_LEVEL;
     }
@@ -185,7 +259,7 @@ export class Battle {
     // below about 1.064 x C (option 다; the user: "초보에게는 조금더 낮고, 고수에게는 좀더 높은 레벨의 상대가 나오도록")
     const playerFollowFactor = getEndlessEnemyLevelFactor(this.gameMode, this.waveIndex);
 
-    if (this.gameMode.isBoss(this.waveIndex)) {
+    if (this.gameMode.isBoss(this.waveIndex) && !asNormalWild) {
       // Local fork (2026-11-13): + S(w) before the 250-wave rounding, so those bosses stay on a multiple of 25
       const ret = Math.floor(baseLevel * bossMultiplier) + endlessLevelBonus;
       if (this.isClassicFinalBoss || !(this.waveIndex % 250)) {
@@ -220,7 +294,9 @@ export class Battle {
   }
 
   getBattlerCount(): number {
-    return this.double ? 2 : 1;
+    // Local fork (2026-11-26): the field size, under the same engine cap that decides it (ENGINE_MAX_FIELD_SIZE,
+    // src/data/battle-format.ts: 3 since stage B, 2026-11-27)
+    return Math.min(this.fieldSize, ENGINE_MAX_FIELD_SIZE);
   }
 
   incrementTurn(): void {
@@ -228,6 +304,36 @@ export class Battle {
     this.turnCommands = Object.fromEntries(getEnumValues(BattlerIndex).map(bt => [bt, null]));
     this.preTurnCommands = Object.fromEntries(getEnumValues(BattlerIndex).map(bt => [bt, null]));
     this.battleSeedState = null;
+  }
+
+  /**
+   * Local fork (2026-11-27): marks the turn commands of the player's field slots before `fieldIndex` as skipped, as a
+   * ball throw or running away does for the Pokémon that chose before it (one slot in a double battle, two in a triple
+   * battle). A slot with no command this turn (not on the field) is left alone.
+   * @param fieldIndex - The field index of the Pokémon that threw the ball or ran
+   */
+  skipPlayerCommandsBefore(fieldIndex: number): void {
+    for (let i = BattlerIndex.PLAYER; i < fieldIndex; i++) {
+      const command = this.turnCommands[i];
+      if (command) {
+        command.skip = true;
+      }
+    }
+  }
+
+  /**
+   * Local fork (2026-11-27): the BALL or RUN command one of the player's field slots before `fieldIndex` chose this
+   * turn (the whole turn ends with it, so the later slots choose nothing), `undefined` when none did
+   * @param fieldIndex - The field index of the Pokémon choosing now
+   */
+  getEarlierPlayerBallOrRun(fieldIndex: number): Command.BALL | Command.RUN | undefined {
+    for (let i = fieldIndex - 1; i >= BattlerIndex.PLAYER; i--) {
+      const command = this.turnCommands[i]?.command;
+      if (command === Command.BALL || command === Command.RUN) {
+        return command;
+      }
+    }
+    return;
   }
 
   addParticipant(playerPokemon: PlayerPokemon): void {

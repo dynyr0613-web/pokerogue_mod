@@ -203,6 +203,8 @@ import { customAbilities1114E } from "#abilities/custom-abilities-1114-e";
 import { customAbilities1114F } from "#abilities/custom-abilities-1114-f";
 // Local fork (2026-11-19): 1.2.0 D12. Archmage, Wicked Scheme and Grit
 import { customAbilities1119D12 } from "#abilities/custom-abilities-1119-d12";
+// Local fork (2026-11-26): Top Grade, Mega Tatsugiri's revealed ability
+import { customAbilities1126Mega } from "#abilities/custom-abilities-1126-mega";
 import {
   anyTypeMoveConversionCondition,
   beastBoostHighestStatCalc,
@@ -514,7 +516,8 @@ export function initAbilities() {
       .conditionalAttr(
         p =>
           globalScene.currentBattle.double
-          && [AbilityId.PLUS, AbilityId.MINUS].some(a => p.getAlly()?.hasAbility(a) ?? false),
+          // Local fork (2026-11-27): any field ally with Plus or Minus (either of two in a triple battle)
+          && p.getFieldAllies().some(ally => [AbilityId.PLUS, AbilityId.MINUS].some(a => ally.hasAbility(a))),
         StatMultiplierAbAttr,
         Stat.SPATK,
         1.5,
@@ -524,7 +527,8 @@ export function initAbilities() {
       .conditionalAttr(
         p =>
           globalScene.currentBattle.double
-          && [AbilityId.PLUS, AbilityId.MINUS].some(a => p.getAlly()?.hasAbility(a) ?? false),
+          // Local fork (2026-11-27): any field ally with Plus or Minus (either of two in a triple battle)
+          && p.getFieldAllies().some(ally => [AbilityId.PLUS, AbilityId.MINUS].some(a => ally.hasAbility(a))),
         StatMultiplierAbAttr,
         Stat.SPATK,
         1.5,
@@ -943,7 +947,14 @@ export function initAbilities() {
       .bypassFaint()
       .build(),
     new AbBuilder(AbilityId.HEALER, 5) //
-      .conditionalAttr(pokemon => pokemon.getAlly() != null && randSeedInt(2) === 1, PostTurnResetStatusAbAttr, true)
+      // Local fork (2026-11-27): the 1 in 2 roll is made per ally by the attribute (each ally independently in a triple
+      // battle; a double battle's one ally gets the same one roll as before)
+      .conditionalAttr(
+        pokemon => pokemon.getFieldAllies().length > 0,
+        PostTurnResetStatusAbAttr,
+        true,
+        () => randSeedInt(2) === 1,
+      )
       .build(),
     new AbBuilder(AbilityId.FRIEND_GUARD, 5) //
       .attr(AlliedFieldDamageReductionAbAttr, 0.75)
@@ -1000,7 +1011,8 @@ export function initAbilities() {
       .edgeCase() // Cannot recover berries used up by fling or natural gift (unimplemented)
       .build(),
     new AbBuilder(AbilityId.TELEPATHY, 5) //
-      .attr(MoveImmunityAbAttr, (pokemon, attacker, move) => pokemon.getAlly() === attacker && move.is("AttackMove"))
+      // Local fork (2026-11-27): attacks of any field ally (two in a triple battle)
+      .attr(MoveImmunityAbAttr, (pokemon, attacker, move) => pokemon.isFieldAlly(attacker) && move.is("AttackMove"))
       .ignorable()
       .build(),
     new AbBuilder(AbilityId.MOODY, 5) //
@@ -2396,6 +2408,9 @@ export function initAbilities() {
     // Local fork (2026-11-19): 1.2.0 D12, the passive sheet's extra abilities. Archmage (대마도사), Wicked Scheme (흑심)
     // and Grit (투혼)
     ...customAbilities1119D12(),
+    // Local fork (2026-11-26): the Mega abilities revealed for Pokémon Champions Regulation M-D. Top Grade (특상,
+    // placeholder names)
+    ...customAbilities1126Mega(),
     // #endregion Custom abilities
   );
   // Local fork (2026-11-14): passive rebalance. `allAbilities` is indexed by `AbilityId`, so an entry

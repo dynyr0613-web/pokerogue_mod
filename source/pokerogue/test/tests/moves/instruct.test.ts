@@ -615,7 +615,8 @@ describe("Moves - Instruct", () => {
     await game.classicMode.startBattle(SpeciesId.AUDINO, SpeciesId.ABRA);
 
     // Fake enemy 1 having attacked prior
-    const [, player2, enemy1, enemy2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [, player2, , enemy1, enemy2] = game.scene.getField();
     enemy1.pushMoveHistory({
       move: MoveId.ABSORB,
       targets: [BattlerIndex.PLAYER],

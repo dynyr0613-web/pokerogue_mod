@@ -7,6 +7,7 @@ import { UiTheme } from "#enums/ui-theme";
 import { version } from "#package.json";
 import { applySettingsVersionMigration } from "#system/version-converter";
 import type { Settings, SettingsCategory, UserFacingSettings } from "#types/settings";
+import { migrateTrialMoveWindowSettings } from "#ui/move-window/move-window-style-ids";
 
 /** Manages game settings */
 export class SettingsManager {
@@ -139,6 +140,8 @@ export class SettingsManager {
         }
 
         if (display) {
+          // Local fork (2026-11-27 review): an 11-27 trial build's move window settings open as 2.0.0's (C+D)
+          migrateTrialMoveWindowSettings(display as unknown as Record<string, unknown>);
           this._settings.display = { ...this._settings.display, ...display };
         }
 

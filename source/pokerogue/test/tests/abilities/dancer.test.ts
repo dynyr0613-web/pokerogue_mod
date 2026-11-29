@@ -171,7 +171,8 @@ describe("Abilities - Dancer", () => {
     await game.classicMode.startBattle(SpeciesId.ORICORIO, SpeciesId.FEEBAS);
 
     // TODO: Use `game.setTurnOrder` once it persists between turns and isn't limited to just move phases
-    const [oricorio, feebas, shuckle1, shuckle2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [oricorio, feebas, , shuckle1, shuckle2] = game.scene.getField();
     oricorio.setStat(Stat.SPD, 1);
     feebas.setStat(Stat.SPD, 2);
     shuckle1.setStat(Stat.SPD, 4);

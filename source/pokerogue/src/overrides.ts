@@ -357,7 +357,8 @@ export const defaultOverrides = new DefaultOverrides();
 
 export const activeOverrides = { ...defaultOverrides, ...overrides } satisfies InstanceType<OverridesType>;
 
-export type FieldSizeOverride = "double" | "single" | "even-doubles" | "odd-doubles";
+/** Local fork (2026-11-27): `"triple"` for tests of the triple engine (the game makes triples only in the Triple Battle challenge) */
+export type FieldSizeOverride = "double" | "single" | "even-doubles" | "odd-doubles" | "triple";
 
 export type RandomTrainerOverride = {
   /** The Type of trainer to force */

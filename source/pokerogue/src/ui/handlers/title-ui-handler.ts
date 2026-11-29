@@ -7,7 +7,7 @@ import { globalScene } from "#app/global-scene";
 import { settings } from "#app/global-settings-manager";
 import { speciesDataRegistry } from "#app/global-species-data-registry";
 import { bypassLogin, isBeta, isDev } from "#constants/app-constants";
-import { EDITION_VERSION_TEXT } from "#constants/edition-version";
+import { EDITION_TITLE_TEXT } from "#constants/edition-version";
 import { getSplashMessages } from "#data/splash-messages";
 import { SpeciesId } from "#enums/species-id";
 import { TextStyle } from "#enums/text-style";
@@ -198,13 +198,17 @@ export class TitleUiHandler extends OptionSelectUiHandler {
     this.splashMessage = randItem(getSplashMessages());
     this.splashMessageText.setText(i18next.t(this.splashMessage, this.getSplashMessageI18nParams()));
 
-    // Local fork (2026-11-14): the title shows the edition version of "포켓로그 - 도주런 없는 엔드리스 에디션", not the
-    // PokeRogue version in package.json (that one still goes into saves and the update check, so it stays as it is).
+    // Local fork (2026-11-14): the title shows the edition version (named "포켓로그 - 도주런 없는 엔드리스 에디션" until
+    // 1.2.0, "포켓로그:오버클럭" since 2.0.0), not the PokeRogue version in package.json (that one still goes into
+    // saves and the update check, so it stays as it is).
     // Bump EDITION_VERSION with each release, together with offline-app/package.json and line 3 of the
     // distribution's 읽어주세요.txt (2026-11-18: custom-edition-version.test.ts checks that the three agree). Since
     // 2026-11-19 the text comes from src/constants/edition-version.ts, which saves also use (A3).
+    // 2026-11-27 (2.0.0): the short name goes before the version, "오버클럭 v2.0.0 (베타)" (about 61 px of the 320 px
+    // screen, centred 60 px left of the logo's middle, so it stays clear of the screen edge and the splash text;
+    // checked on the dev server, where " (Beta)" makes it about 79 px)
     const betaText = isBeta || isDev ? " (Beta)" : "";
-    this.appVersionText.setText(EDITION_VERSION_TEXT + betaText);
+    this.appVersionText.setText(EDITION_TITLE_TEXT + betaText);
 
     const ui = this.getUi();
 

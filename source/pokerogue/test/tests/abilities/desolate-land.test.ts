@@ -1,5 +1,6 @@
 import { globalScene } from "#app/global-scene";
 import { AbilityId } from "#enums/ability-id";
+import { BattlerIndex } from "#enums/battler-index";
 import { Command } from "#enums/command";
 import { MoveId } from "#enums/move-id";
 import { PokeballType } from "#enums/pokeball";
@@ -40,8 +41,9 @@ describe("Abilities - Desolate Land", () => {
       return min;
     });
 
-    game.move.select(MoveId.SPLASH, 0, 2);
-    game.move.select(MoveId.SPLASH, 1, 2);
+    // Local fork (2026-11-27): the enemy slots by name (BattlerIndex renumbered: ENEMY = 3, ENEMY_2 = 4)
+    game.move.select(MoveId.SPLASH, 0, BattlerIndex.ENEMY);
+    game.move.select(MoveId.SPLASH, 1, BattlerIndex.ENEMY);
 
     await game.move.selectEnemyMove(MoveId.ROAR, 0);
     await game.move.selectEnemyMove(MoveId.SPLASH, 1);
@@ -56,8 +58,9 @@ describe("Abilities - Desolate Land", () => {
       return min + 1;
     });
 
-    game.move.select(MoveId.SPLASH, 0, 2);
-    game.move.select(MoveId.SPLASH, 1, 2);
+    // Local fork (2026-11-27): the enemy slots by name (BattlerIndex renumbered: ENEMY = 3, ENEMY_2 = 4)
+    game.move.select(MoveId.SPLASH, 0, BattlerIndex.ENEMY);
+    game.move.select(MoveId.SPLASH, 1, BattlerIndex.ENEMY);
 
     await game.move.selectEnemyMove(MoveId.ROAR, 1);
     await game.move.selectEnemyMove(MoveId.SPLASH, 0);
@@ -94,8 +97,9 @@ describe("Abilities - Desolate Land", () => {
 
     expect(game).toHaveWeather(WeatherType.HARSH_SUN);
 
-    game.move.select(MoveId.SPLASH, 0, 2);
-    game.move.select(MoveId.SPLASH, 1, 2);
+    // Local fork (2026-11-27): the enemy slots by name (BattlerIndex renumbered: ENEMY = 3, ENEMY_2 = 4)
+    game.move.select(MoveId.SPLASH, 0, BattlerIndex.ENEMY);
+    game.move.select(MoveId.SPLASH, 1, BattlerIndex.ENEMY);
     await game.move.selectEnemyMove(MoveId.MEMENTO, 0);
     await game.move.selectEnemyMove(MoveId.MEMENTO, 1);
 

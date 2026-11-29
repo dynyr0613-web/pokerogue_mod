@@ -4,6 +4,8 @@ import type { BattlerIndex } from "#enums/battler-index";
 import { DamageNumbersMode } from "#enums/damage-numbers-mode";
 import { HitResult } from "#enums/hit-result";
 import { TextStyle } from "#enums/text-style";
+// Local fork (2026-11-27)
+import { damageNumberDisplayScale, fieldPointInFieldUI, isTripleGiantLayout } from "#field/battle-slot-layout";
 import type { Pokemon } from "#field/pokemon";
 import type { DamageResult } from "#types/damage-result";
 import { addTextObject } from "#ui/text";
@@ -25,13 +27,19 @@ export class DamageNumberHandler {
     }
 
     const battlerIndex = target.getBattlerIndex();
-    const baseScale = target.getSpriteScale() / 6;
-    const damageNumber = addTextObject(
-      target.x,
-      -globalScene.scaledCanvas.height + target.y - target.getSprite().height / 2,
-      formatStat(amount, true),
-      TextStyle.SUMMARY,
-    );
+    // Local fork (2026-11-27 night): the size the Pokémon is drawn at (P5's 0.75 for the player's side; as before elsewhere).
+    // 11-28, the user's pick: P5's player side only a little smaller than the foes', 0.875 (about 13 px, not 11.3)
+    const baseScale = (target.getSpriteScale() * damageNumberDisplayScale(target.isPlayer())) / 6;
+    // Local fork (2026-11-27): in a triple battle's giant layout (P5 / D3, a big sprite on the field) the number goes
+    // where the field draws its Pokémon, through the field's zoom (D3's 0.6 put the right foe's number off screen; P5
+    // has no zoom, so the same point). Everywhere else, single and double battles and a triple without a big sprite (an
+    // alpha's 0.925 zoom included), the old placement stays, the field point used as a screen point (QA fix: it was
+    // every triple battle).
+    // (11-28 review fix: in a giant layout the height times the side's drawn size, P5's 0.75 for the player's side)
+    const [x, y] = isTripleGiantLayout()
+      ? fieldPointInFieldUI(target.x, target.y - (target.getSprite().height / 2) * target.getFieldDisplayScale())
+      : [target.x, -globalScene.scaledCanvas.height + target.y - target.getSprite().height / 2];
+    const damageNumber = addTextObject(x, y, formatStat(amount, true), TextStyle.SUMMARY);
     damageNumber.setName("text-damage-number");
     damageNumber.setOrigin(0.5, 1);
     damageNumber.setScale(baseScale);

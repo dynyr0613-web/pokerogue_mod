@@ -65,6 +65,12 @@ export class Trainer extends Phaser.GameObjects.Container {
    * party up for ({@linkcode getPartyTemplate}, endless-trainer-party.ts); `undefined` everywhere else. Set by `Battle`.
    */
   public forkEndlessFillWave: number | undefined;
+  /**
+   * Local fork (2026-11-26): the smallest party this trainer brings: the battle's field size under the Double / Triple
+   * Battle challenge, so a lone trainer can send out a full field at once ({@linkcode getMinPartySize}); 1 everywhere
+   * else. Set by `Battle`.
+   */
+  public challengeMinPartySize = 1;
 
   /**
    * Create a new Trainer.
@@ -245,6 +251,24 @@ export class Trainer extends Phaser.GameObjects.Container {
   }
 
   /**
+   * Local fork (2026-11-26): the smallest party this trainer brings: two for a pair, at least the battle's field size
+   * under the Double / Triple Battle challenge ({@linkcode challengeMinPartySize}), else one
+   */
+  public getMinPartySize(): number {
+    return Math.max(this.isDouble() ? 2 : 1, this.challengeMinPartySize);
+  }
+
+  /**
+   * Local fork (2026-11-27): the first party index that only the Double / Triple Battle challenge's minimum adds (a pair
+   * trainer's third member in a triple battle, a lone trainer's second and third), `undefined` when the challenge adds
+   * none: below it the members are the trainer's own template and the pair's usual two
+   */
+  public getChallengePadStart(): number | undefined {
+    const ownMin = Math.max(this.getPartyTemplate().size, this.isDouble() ? 2 : 1);
+    return this.challengeMinPartySize > ownMin ? ownMin : undefined;
+  }
+
+  /**
    * Return whether the trainer is a duo, like Tate & Liza
    */
   isPartner(): boolean {
@@ -402,7 +426,7 @@ export class Trainer extends Phaser.GameObjects.Container {
     const size =
       battle?.trainer === this && battle.enemyLevels
         ? battle.enemyLevels.length
-        : Math.max(template.size, this.isDouble() ? 2 : 1);
+        : Math.max(template.size, this.getMinPartySize()); // Local fork (2026-11-26): as `getPartyLevels`
     for (let index = size - 1; index >= 0; index--) {
       if (this.isEndlessRerollableSlot(index, template, ownSize)) {
         return index;
@@ -714,8 +738,11 @@ export class Trainer extends Phaser.GameObjects.Container {
     // below about 1.064 x C (option 다; the user: "초보에게는 조금더 낮고, 고수에게는 좀더 높은 레벨의 상대가 나오도록")
     const playerFollowFactor = getEndlessEnemyLevelFactor(globalScene.gameMode, waveIndex);
 
-    if (this.isDouble() && partyTemplate.size < 2) {
-      partyTemplate = new TrainerPartyTemplate(2, partyTemplate.strength);
+    // Local fork (2026-11-26): at least the smallest party (two for a pair, the field size under the Double / Triple
+    // Battle challenge); exactly as before without the challenge
+    const minPartySize = this.getMinPartySize();
+    if (minPartySize > 1 && partyTemplate.size < minPartySize) {
+      partyTemplate = new TrainerPartyTemplate(minPartySize, partyTemplate.strength);
     }
 
     for (let i = 0; i < partyTemplate.size; i++) {
@@ -931,8 +958,14 @@ export class Trainer extends Phaser.GameObjects.Container {
       ? this.config.getDerivedType() + ((index + 1) << 8)
       : globalScene.currentBattle.waveIndex
         + (this.config.getDerivedType() << 10)
-        // Local fork (2026-11-08), review fix: Endless extras of a shared-seed trainer get their own group (0 otherwise)
-        + (((this.config.useSameSeedForAllMembers ? getEndlessFillSeedGroup(ownSize, index) : index) + 1) << 8);
+        // Local fork (2026-11-08), review fix: Endless extras of a shared-seed trainer get their own group (0 otherwise).
+        // Local fork (2026-11-27): so do the members only the Triple Battle challenge's minimum adds (a pair's third,
+        // `getChallengePadStart`): with the shared seed they repeated the first member's species and id
+        + (((this.config.useSameSeedForAllMembers
+          ? getEndlessFillSeedGroup(ownSize > 0 ? ownSize : (this.getChallengePadStart() ?? 0), index)
+          : index)
+          + 1)
+          << 8);
 
     // Local fork (2026-11-12): the extra fusion roll of an Endless trainer's Pokémon happens in its constructor, which has
     // no trainer slot yet, so the member is described while it is built (enemy-trainer-fusion.ts; the user, approving

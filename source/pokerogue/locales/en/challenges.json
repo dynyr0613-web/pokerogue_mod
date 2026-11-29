@@ -139,5 +139,21 @@
       "2": "All",
       "3": "Lite"
     }
+  },
+  "doubleBattle": {
+    "name": "Double Battle",
+    "desc": "Every battle is a Double Battle, Gym Leaders, rivals, the Elite Four, Champions, Mystery Encounters and the final boss (two against one) included.\nTrainers on their own send out two Pokémon at once.\nLures (Lure, Super Lure, Max Lure) no longer appear.",
+    "value": {
+      "0": "Off",
+      "1": "On"
+    }
+  },
+  "tripleBattle": {
+    "name": "Triple Battle",
+    "desc": "Every battle is a Triple Battle, Gym Leaders, rivals, the Elite Four, Champions, Mystery Encounters and the final boss (three against one) included.\nTrainers on their own send out three Pokémon at once.\nLures (Lure, Super Lure, Max Lure) no longer appear.",
+    "value": {
+      "0": "Off",
+      "1": "On"
+    }
   }
 }

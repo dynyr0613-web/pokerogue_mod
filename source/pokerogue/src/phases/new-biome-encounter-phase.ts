@@ -1,6 +1,7 @@
 import { applyAbAttrs } from "#abilities/apply-ab-attrs";
 import { audioManager } from "#app/global-audio-manager";
 import { globalScene } from "#app/global-scene";
+import { encounterSlideDistance, showParkedArena } from "#field/battle-slot-layout"; // Local fork (2026-11-27 evening)
 import { EncounterPhase } from "#phases/encounter-phase";
 
 export class NewBiomeEncounterPhase extends EncounterPhase {
@@ -38,9 +39,15 @@ export class NewBiomeEncounterPhase extends EncounterPhase {
       moveTargets.push(mysteryEncounter);
     }
 
+    // Local fork (2026-11-27 evening), D3 QA fix: the platform SwitchBiomePhase hid while the wide layout was on comes
+    // back as it slides in; in the wide layout (if a big sprite is still on the field) everything that comes in starts
+    // further left and slides further, from off screen as at zoom 1; anywhere else the usual 300 px
+    showParkedArena();
+    const slide = encounterSlideDistance(moveTargets.flat());
+
     globalScene.tweens.add({
       targets: moveTargets.flat(),
-      x: "+=300",
+      x: `+=${slide}`,
       duration: 2000,
       onComplete: () => {
         if (globalScene.currentBattle.isClassicFinalBoss) {

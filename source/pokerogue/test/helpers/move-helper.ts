@@ -65,7 +65,7 @@ export class MoveHelper extends GameManagerHelper {
    */
   public select(
     move: MoveId,
-    pkmIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2 = BattlerIndex.PLAYER,
+    pkmIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2 | BattlerIndex.PLAYER_3 = BattlerIndex.PLAYER,
     targetIndex?: BattlerIndex | null,
   ) {
     const movePosition = this.getMovePosition(pkmIndex, move);
@@ -113,7 +113,7 @@ export class MoveHelper extends GameManagerHelper {
    */
   public selectWithTera(
     move: MoveId,
-    pkmIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2 = BattlerIndex.PLAYER,
+    pkmIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2 | BattlerIndex.PLAYER_3 = BattlerIndex.PLAYER,
     targetIndex?: BattlerIndex | null,
   ) {
     const movePosition = this.getMovePosition(pkmIndex, move);
@@ -152,7 +152,10 @@ export class MoveHelper extends GameManagerHelper {
   }
 
   /** Helper function to get the index of the selected move in the selected party member's moveset. */
-  private getMovePosition(pokemonIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2, move: MoveId): number {
+  private getMovePosition(
+    pokemonIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2 | BattlerIndex.PLAYER_3,
+    move: MoveId,
+  ): number {
     const playerPokemon = this.game.scene.getPlayerField()[pokemonIndex];
     const moveset = playerPokemon.getMoveset();
     const index = moveset.findIndex(m => m.moveId === move && m.ppUsed < m.getMovePp());
@@ -176,7 +179,7 @@ export class MoveHelper extends GameManagerHelper {
    */
   public use(
     moveId: MoveId,
-    pkmIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2 = BattlerIndex.PLAYER,
+    pkmIndex: BattlerIndex.PLAYER | BattlerIndex.PLAYER_2 | BattlerIndex.PLAYER_3 = BattlerIndex.PLAYER,
     targetIndex?: BattlerIndex,
     useTera = false,
   ): void {

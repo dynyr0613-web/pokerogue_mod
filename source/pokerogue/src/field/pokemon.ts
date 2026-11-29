@@ -149,6 +149,24 @@ import { TrainerSlot } from "#enums/trainer-slot";
 import { UiMode } from "#enums/ui-mode";
 import { VolumeSetting } from "#enums/volume-setting";
 import { WeatherType } from "#enums/weather-type";
+// Local fork (2026-11-27): the triple field's spots and draw order (battle-slot-layout.ts imports only a type back)
+import {
+  centerSpotOffset,
+  comingFieldSizeFactor,
+  fieldDisplayScale,
+  fieldInfoDepthOrder,
+  followFieldInGiantLayout,
+  isGiantSpriteScale,
+  isTripleBattleField,
+  isTripleFieldPosition,
+  isTripleGiantLayout,
+  sendToBackInOrder,
+  sortFieldDepth,
+  tripleSlotOf,
+  tripleSpotOffset,
+  tripleSubstituteOffset,
+  withGiantCorrection,
+} from "#field/battle-slot-layout";
 // Local fork (2026-11-11): Expert Belt and Precision Lens (battle-held-items.ts imports nothing back at run time)
 import { applyExpertBeltDamage, getCriticalHitMultiplier } from "#modifiers/battle-held-items";
 // Local fork (2026-11-11): the Master Punching Glove's Unseen Fist damage
@@ -317,6 +335,13 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
    */
   public alphaBoost = 0;
   /**
+   * Local fork (2026-11-22): made or changed by the Session Editor (session-editor-flags.ts). Such a Pokémon records
+   * nothing in the Pokédex, the mark collections or the achievements. It belongs to the Pokémon: evolution and form
+   * changes keep it, a fusion with such a Pokémon gets it, and it is saved with the Pokémon
+   * (`PokemonData.sessionEditorEdited`). Only the editor sets it; the game never clears it.
+   */
+  public sessionEditorEdited = false;
+  /**
    * Local fork (2026-11-18): whether the stats {@linkcode calculateStats} last made had the Dynamax state's max HP
    * (pokemon-forms-dynamax.ts), so the current HP follows in proportion when the state starts or ends. `undefined`
    * until the first calculation of a Pokémon made from saved or copied data, whose stats already are what its items
@@ -468,6 +493,8 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
       this.equippedMark = this.marks.find(m => m === dataSource.equippedMark) ?? null;
       // Local fork (2026-11-17): and whether it is an alpha (alpha-pokemon.ts)
       this.alphaBoost = normalizeAlphaBoost(dataSource.alphaBoost);
+      // Local fork (2026-11-22): and whether the Session Editor made or changed it (session-editor-flags.ts)
+      this.sessionEditorEdited = dataSource.sessionEditorEdited === true;
       this.passive = !!dataSource.passive;
       this.customPassiveSpecies = Array.isArray(dataSource.customPassiveSpecies)
         ? dataSource.customPassiveSpecies.slice()
@@ -680,6 +707,12 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
 
   init(): void {
     this.fieldPosition = FieldPosition.CENTER;
+    // Local fork (2026-11-27): a Pokémon made while a triple battle's giant layout is on (the next wave's foes, a
+    // reserve, a catch) stands on the centre spot of that layout, as every other one does (x / y = centre + field
+    // position offset); anywhere else the offset is [0, 0] and nothing moves
+    const [centerX, centerY] = centerSpotOffset(this.isPlayer());
+    this.x += centerX;
+    this.y += centerY;
     this.initBattleInfo();
 
     globalScene.fieldUI.addAt(this.battleInfo, 0);
@@ -696,7 +729,9 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
         })
         .setRenderNodeRole("BatchHandler", globalScene.spriteBatchHandler);
 
-    this.setScale(this.getSpriteScale());
+    // Local fork (2026-11-27 night): the size it is drawn at on the field (its sprite scale, times P5's 0.75 for the
+    // player's side of a triple battle with only player giants; the sprite scale itself everywhere else)
+    this.setScale(this.getFieldSpriteScale());
 
     const sprite = getSprite(true);
     const tintSprite = getSprite();
@@ -1372,6 +1407,23 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     return this.customPokemonData.spriteScale * alphaScale;
   }
 
+  /**
+   * Local fork (2026-11-27 night): how large this Pokémon's side is drawn on the field now, times its own sprite scale:
+   * 0.75 for the player's side in a triple battle's P5 layout (only player giants on the field; the user's choice
+   * "0.75배 (P5)"), 1 everywhere else (battle-slot-layout.ts)
+   */
+  getFieldDisplayScale(): number {
+    return fieldDisplayScale(this.isPlayer());
+  }
+
+  /**
+   * Local fork (2026-11-27 night): the scale this Pokémon is drawn at on the field: {@linkcode getSpriteScale} times
+   * {@linkcode getFieldDisplayScale} (the sprite scale itself in every single and double battle and plain triple)
+   */
+  getFieldSpriteScale(): number {
+    return this.getSpriteScale() * this.getFieldDisplayScale();
+  }
+
   /** Resets the pokemon's field sprite properties, including position, alpha, and scale */
   public resetSprite(): void {
     // Resetting properties should not be shown on the field
@@ -1385,7 +1437,7 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
 
     // Reset sprite display properties
     this.setAlpha(1);
-    this.setScale(this.getSpriteScale());
+    this.setScale(this.getFieldSpriteScale()); // Local fork (2026-11-27 night): P5's 0.75 included
   }
 
   getHeldItems(): PokemonHeldItemModifier[] {
@@ -1399,7 +1451,10 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
   }
 
   updateScale(): void {
-    this.setScale(this.getSpriteScale());
+    // Local fork (2026-11-27 night): P5's 0.75 included; 11-28: the size in the layout the field is about to take (a
+    // player's giant made or ended on a triple field snaps straight to it, before updateFieldScale follows; 11-28
+    // review fix: through the coming zoom too, either side, so a foe's Dynamax into D3 no longer jumps to 1.5x first)
+    this.setScale(this.getSpriteScale() * comingFieldSizeFactor(this));
   }
 
   async updateRenderNodeData(): Promise<void> {
@@ -1438,11 +1493,22 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
   getFieldPositionOffset(): [number, number] {
     switch (this.fieldPosition) {
       case FieldPosition.CENTER:
-        return [0, 0];
+        // Local fork (2026-11-27): [0, 0] as before, except in a triple battle's giant layout (a big sprite on the
+        // field), where a lone survivor stands on its own spot, plus its G-Max correction (battle-slot-layout.ts)
+        return withGiantCorrection(centerSpotOffset(this.isPlayer()), this);
       case FieldPosition.LEFT:
         return [-32, -8];
       case FieldPosition.RIGHT:
         return [32, 0];
+      // Local fork (2026-11-27), stage C: the triple field's spots (the Triple Battle challenge), one table per side in
+      // battle-slot-layout.ts: player feet (60,138) / (106,143) / (150,148), enemy feet (186,74) / (232,79) / (276,84);
+      // in a giant layout (P5 / D3) the feet tables by where the giants stand, plus a G-Max sprite's correction
+      case FieldPosition.TRIPLE_LEFT:
+        return withGiantCorrection(tripleSpotOffset(0, this.isPlayer()), this);
+      case FieldPosition.TRIPLE_CENTER:
+        return withGiantCorrection(tripleSpotOffset(1, this.isPlayer()), this);
+      case FieldPosition.TRIPLE_RIGHT:
+        return withGiantCorrection(tripleSpotOffset(2, this.isPlayer()), this);
     }
   }
 
@@ -1453,6 +1519,12 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
    * @see {@linkcode getFieldPositionOffset}
    */
   getSubstituteOffset(): [number, number] {
+    // Local fork (2026-11-27), stage C: a smaller step aside in a triple battle ([-20, 8] / [20, -8]), so the Pokémon
+    // does not land on its neighbour 44-46 px away. Decided by the battle, not the spot, so a doll that is up while
+    // its Pokémon moves to the centre (a lone survivor) is taken down by the same offset it was put up with.
+    if (isTripleBattleField()) {
+      return tripleSubstituteOffset(this.isPlayer());
+    }
     return this.isPlayer() ? [-30, 10] : [30, -10];
   }
 
@@ -1492,11 +1564,27 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
       }
 
       const initialOffset = this.getFieldPositionOffset();
+      const previousPosition = this.fieldPosition;
 
       this.fieldPosition = fieldPosition;
 
-      this.battleInfo.setMini(fieldPosition !== FieldPosition.CENTER);
-      this.battleInfo.setOffset(fieldPosition === FieldPosition.RIGHT);
+      // Local fork (2026-11-27), stage C: a triple spot gives the info box its one-row strip for that slot (BattleInfo
+      // .setTripleSlot) and leaves the mini / offset toggles alone; leaving a triple spot (a lone survivor moving to the
+      // centre) takes the strip off first. Single and double battle positions run the toggles exactly as before.
+      const tripleSlot = tripleSlotOf(fieldPosition);
+      if (tripleSlot === null) {
+        if (isTripleFieldPosition(previousPosition)) {
+          this.battleInfo.setTripleSlot(null);
+        }
+        this.battleInfo.setMini(fieldPosition !== FieldPosition.CENTER);
+        this.battleInfo.setOffset(fieldPosition === FieldPosition.RIGHT);
+      } else {
+        this.battleInfo.setTripleSlot(tripleSlot);
+      }
+      if (tripleSlot !== null || isTripleFieldPosition(previousPosition)) {
+        // The triple field's draw order follows the new spot at once (enemies below players, slot 2 on top)
+        sortFieldDepth();
+      }
 
       const newOffset = this.getFieldPositionOffset();
 
@@ -1730,8 +1818,9 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
       });
     }
 
-    const ally = this.getAlly();
-    if (ally != null) {
+    // Local fork (2026-11-27): every field ally's multiplier, stacking (two Victory Stars in a triple battle; a double
+    // battle's one ally, as before)
+    for (const ally of this.getFieldAllies()) {
       applyAbAttrs("AllyStatMultiplierAbAttr", {
         pokemon: ally,
         stat,
@@ -3107,12 +3196,13 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     if (!this.isOnField()) {
       return true;
     }
+    // Local fork (2026-11-27): Commander keeps only the Tatsugiri and its Dondozo in: in a triple battle (the Triple
+    // Battle challenge) the third Pokémon of the side can still switch (a double battle's two are those two, as before)
     return (
       this.getTag(BattlerTagType.FRENZY) == null
       && !this.isTrapped()
-      && !(this.isPlayer() ? globalScene.getPlayerField() : globalScene.getEnemyField()).some(p =>
-        p.getTag(BattlerTagType.COMMANDED),
-      )
+      && !this.getTag(BattlerTagType.COMMANDED)
+      && !this.getFieldAllies().some(p => this.isTiedByCommandedTag(p))
     );
   }
 
@@ -3844,16 +3934,25 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
   /** Show this Pokémon's info panel */
   showInfo(): void {
     if (!this.battleInfo.visible) {
-      const otherBattleInfo = globalScene.fieldUI
-        .getAll()
-        .slice(0, 4)
-        .find(ui => ui instanceof BattleInfo && (ui as BattleInfo) instanceof PlayerBattleInfo === this.isPlayer());
-      if (!otherBattleInfo || !this.getFieldIndex()) {
-        globalScene.fieldUI.sendToBack(this.battleInfo);
-        globalScene.sendTextToBack(); // Push the top right text objects behind everything else
+      if (isTripleBattleField()) {
+        // Local fork (2026-11-27), stage C: up to six boxes on the field, so a triple battle orders every field box by
+        // slot (enemy 0-2, then player 0-2, each slot's box above the one before) instead of the first-four-children
+        // test below; the top right texts go behind them as before
+        this.sortFieldInfoBoxes();
       } else {
-        globalScene.fieldUI.moveAbove(this.battleInfo, otherBattleInfo);
+        const otherBattleInfo = globalScene.fieldUI
+          .getAll()
+          .slice(0, 4)
+          .find(ui => ui instanceof BattleInfo && (ui as BattleInfo) instanceof PlayerBattleInfo === this.isPlayer());
+        if (!otherBattleInfo || !this.getFieldIndex()) {
+          globalScene.fieldUI.sendToBack(this.battleInfo);
+          globalScene.sendTextToBack(); // Push the top right text objects behind everything else
+        } else {
+          globalScene.fieldUI.moveAbove(this.battleInfo, otherBattleInfo);
+        }
       }
+      // Local fork (2026-11-27), stage C: a boss slides by the boss box's distances in a triple battle too (net 48 px
+      // right while shown); its strip's parts make up for it (BattleInfo.applyTripleLayout, BOSS_SHOW_SHIFT)
       this.battleInfo.setX(this.battleInfo.x + (this.isPlayer() ? 150 : this.isBoss() ? -198 : -150));
       this.battleInfo.setVisible(true);
       globalScene.tweens.add({
@@ -3863,6 +3962,22 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
         ease: "Cubic.easeOut",
       });
     }
+  }
+
+  /**
+   * Local fork (2026-11-27), stage C: sends the info boxes of every Pokémon on the field (this one included) to the
+   * back of the field UI in slot order ({@linkcode fieldInfoDepthOrder}), then the top right texts behind them
+   */
+  private sortFieldInfoBoxes(): void {
+    const onField: Pokemon[] = [...globalScene.getEnemyField(), ...globalScene.getPlayerField()];
+    if (!onField.includes(this)) {
+      onField.push(this);
+    }
+    sendToBackInOrder(
+      globalScene.fieldUI,
+      fieldInfoDepthOrder(onField).map(p => p.battleInfo),
+    );
+    globalScene.sendTextToBack(); // Push the top right text objects behind everything else
   }
 
   /** Hide this Pokémon's info panel */
@@ -3943,8 +4058,135 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     return this.isPlayer() ? i18next.t("arenaTag:opposingTeam") : i18next.t("arenaTag:yourTeam");
   }
 
+  /**
+   * The Pokémon in the other field slot of this one's side (a double battle's one ally), whether it can fight or not.
+   * Local fork (2026-11-27): in a triple battle (the Triple Battle challenge) this is still one slot only (slot 1 for
+   * slot 0, slot 0 for slots 1 and 2); use {@linkcode getAllies} for every ally.
+   */
   getAlly(): Pokemon | undefined {
     return (this.isPlayer() ? globalScene.getPlayerField() : globalScene.getEnemyField())[this.getFieldIndex() ? 0 : 1];
+  }
+
+  /**
+   * Local fork (2026-11-27): every other Pokémon in this one's side's field slots, whether it can fight or not, in field
+   * order. The many-ally form of {@linkcode getAlly}, for the sites that read "the ally" without checking it is active.
+   * - Single and double battles (a side with at most two slots), and a Pokémon off the field of a side of two or fewer:
+   *   exactly the one slot `getAlly()` reads, so those battles keep their results and RNG (`[getAlly()]`, or none).
+   * - Triple battles (the Triple Battle challenge; the user: "anyone can target anyone"): the other field slots, up to
+   *   two (all three for a Pokémon off the field).
+   */
+  getFieldAllies(): Pokemon[] {
+    const field: Pokemon[] = this.isPlayer() ? globalScene.getPlayerField() : globalScene.getEnemyField();
+    if (field.length < 3) {
+      const ally = this.getAlly();
+      return ally == null ? [] : [ally];
+    }
+    return field.filter(p => p !== (this as Pokemon));
+  }
+
+  /**
+   * Local fork (2026-11-27): every other Pokémon on this one's side of the field that is active (on the field and able
+   * to fight), in field order: none in a single battle, the one ally of a double battle (when active), up to two in a
+   * triple battle (the Triple Battle challenge). In single and double battles this is `[getAlly()]` when that ally is
+   * active (see {@linkcode getFieldAllies}).
+   */
+  getAllies(): Pokemon[] {
+    return this.getFieldAllies().filter(p => p.isActive(true));
+  }
+
+  /**
+   * Local fork (2026-11-27): whether `other` is one of this Pokémon's field allies ({@linkcode getFieldAllies}); the
+   * many-ally form of `getAlly() === other`, used by the teammate checks (Pollen Puff, Innards Out, Telepathy, Destiny
+   * Bond...)
+   * @param other - The Pokémon to check
+   */
+  isFieldAlly(other: Pokemon | undefined | null): boolean {
+    return other != null && other !== this && this.getFieldAllies().includes(other);
+  }
+
+  /**
+   * Local fork (2026-11-27): the active ally nearest to this Pokémon's field slot (the lower slot on a tie), or
+   * `undefined` without one. In a double battle that is the one ally; in a triple battle slot 0 and slot 2 pick slot 1
+   * first, slot 1 picks slot 0 first. Used where an effect takes one ally only (Costar, Dragon Darts' second target).
+   */
+  getNearestAlly(): Pokemon | undefined {
+    const ownIndex = Math.max(0, this.getFieldIndex());
+    let nearest: Pokemon | undefined;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const ally of this.getAllies()) {
+      const distance = Math.abs(ally.getFieldIndex() - ownIndex);
+      if (distance < nearestDistance) {
+        nearest = ally;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }
+
+  /**
+   * Local fork (2026-11-27): the one retarget rule for a single-target move aimed at this Pokémon after it fainted or
+   * left the field (moves still queued this turn, Instruct, Dancer, a fleeing wild Pokémon): another Pokémon of this
+   * one's side that is active. With one candidate (a double battle's ally) it is that one with no RNG draw, as before;
+   * with two (a triple battle, the Triple Battle challenge) one of them at random through `attacker`'s battle seed.
+   * @param attacker - The Pokémon whose move is retargeted
+   * @param onField - Whether a candidate must be on the field too (`isActive(onField)`); default `true`. Review fix: a
+   * triple battle always asks for it, because a wild Pokémon that fled keeps its field slot there while the battle goes
+   * on (off the field, not fainted), and a copied move (Dancer, Instruct) sent at it fizzled; single and double battles
+   * keep the caller's choice
+   * @returns The new target, or `undefined` when this side has no other active Pokémon
+   */
+  getRetargetFor(attacker: Pokemon, onField = true): Pokemon | undefined {
+    const requireOnField = onField || globalScene.currentBattle.getBattlerCount() >= 3;
+    const candidates = this.getFieldAllies().filter(p => p.isActive(requireOnField));
+    if (candidates.length <= 1) {
+      return candidates[0];
+    }
+    return candidates[attacker.randBattleSeedInt(candidates.length)];
+  }
+
+  /**
+   * Local fork (2026-11-27): the Dondozo this Pokémon commands (Commander: an ally carrying a `COMMANDED` tag whose
+   * source is this Pokémon), in any of its side's field slots (the user: "Commander works with a Dondozo in any ally
+   * slot"), or `undefined`
+   */
+  getCommandedDondozo(): Pokemon | undefined {
+    return this.getFieldAllies().find(p => p.getTag(BattlerTagType.COMMANDED)?.getSourcePokemon() === this);
+  }
+
+  /**
+   * Local fork (2026-11-27): whether this Pokémon is inside an ally Dondozo's mouth (Commander), whichever field slot
+   * the Dondozo is in. The many-ally form of `getAlly()?.getTag(COMMANDED)?.getSourcePokemon() === this`.
+   */
+  isCommanding(): boolean {
+    return this.getCommandedDondozo() != null;
+  }
+
+  /**
+   * Local fork (2026-11-27): the ally Dondozo this Pokémon's Commander can jump into: the first active field ally that
+   * is a Dondozo and is not commanded yet, in field order (a double battle's one ally, as before)
+   */
+  getCommandableDondozo(): Pokemon | undefined {
+    return this.getFieldAllies().find(
+      p =>
+        p.isActive(true)
+        && p.species.speciesId === SpeciesId.DONDOZO
+        && !(p.isFainted() || p.getTag(BattlerTagType.COMMANDED)),
+    );
+  }
+
+  /**
+   * Local fork (2026-11-27): whether `ally`'s `COMMANDED` tag (Commander) ties it to this Pokémon: the tag names this
+   * Pokémon as its source, or no other Pokémon of this side's field. In a double battle the one ally's tag always
+   * counts, as before; in a triple battle a Dondozo commanded by the third Pokémon does not tie this one.
+   * @param ally - A field ally of this Pokémon
+   */
+  isTiedByCommandedTag(ally: Pokemon): boolean {
+    const tag = ally.getTag(BattlerTagType.COMMANDED);
+    if (tag == null) {
+      return false;
+    }
+    const source = tag.getSourcePokemon();
+    return source === this || !this.getFieldAllies().some(p => p !== ally && p === source);
   }
 
   /**
@@ -4076,8 +4318,9 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
       move: sourceMove,
     });
 
-    const ally = this.getAlly();
-    if (ally != null) {
+    // Local fork (2026-11-27): every field ally (Victory Star stacks with two allies in a triple battle; a double
+    // battle's one ally, as before)
+    for (const ally of this.getFieldAllies()) {
       const ignore =
         this.hasAbilityWithAttr("MoveAbilityBypassAbAttr") || sourceMove.hasFlag(MoveFlags.IGNORE_ABILITIES);
       applyAbAttrs("AllyStatMultiplierAbAttr", {
@@ -4602,10 +4845,13 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     if (!ignoreAbility) {
       applyAbAttrs("ReceivedMoveDamageMultiplierAbAttr", abAttrParams);
 
-      const ally = this.getAlly();
       // Additionally apply friend guard damage reduction if ally has it.
-      if (globalScene.currentBattle.double && ally?.isActive(true)) {
-        applyAbAttrs("AlliedFieldDamageReductionAbAttr", { ...abAttrParams, pokemon: ally });
+      // Local fork (2026-11-27): from every active ally, stacking as in the main series (two Friend Guards in a triple
+      // battle: x0.75 x0.75; a double battle's one ally, as before)
+      if (globalScene.currentBattle.double) {
+        for (const ally of this.getAllies()) {
+          applyAbAttrs("AlliedFieldDamageReductionAbAttr", { ...abAttrParams, pokemon: ally });
+        }
       }
     }
 
@@ -5322,7 +5568,7 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     this.resetTeraOnMajorFormChange();
 
     globalScene.gameData.setPokemonSeen(this, false);
-    this.setScale(this.getSpriteScale());
+    this.updateScale(); // Local fork (2026-11-27 night / 11-28): P5's 0.75 included, the coming layout's (updateScale)
 
     await this.loadAssets();
     this.calculateStats();
@@ -6003,10 +6249,19 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     }
 
     // If this Pokemon has Commander and Dondozo as an active ally, hide this Pokemon's sprite.
+    // Local fork (2026-11-27): a Dondozo in any of the side's field slots that is free or commanded by this Pokémon (the
+    // user: "Commander works with a Dondozo in any ally slot"; a double battle's one ally, as before)
+    // Local fork (2026-11-28), stage E review fix: not behind a fainted Dondozo still in a field slot (Commander cannot
+    // go into it, so the Pokémon fought on unseen for the whole wave); a Dondozo not summoned yet still hides it, as before
     if (
       this.hasAbilityWithAttr("CommanderAbAttr")
       && globalScene.currentBattle.double
-      && this.getAlly()?.species.speciesId === SpeciesId.DONDOZO
+      && this.getFieldAllies().some(
+        p =>
+          p.species.speciesId === SpeciesId.DONDOZO
+          && !p.isFainted()
+          && (!p.getTag(BattlerTagType.COMMANDED) || this.isTiedByCommandedTag(p)),
+      )
     ) {
       this.setVisible(false);
     }
@@ -6568,6 +6823,12 @@ export abstract class Pokemon extends Phaser.GameObjects.Container {
     this.switchOutStatus = true;
     globalScene.triggerPokemonFormChange(this, SpeciesFormChangeActiveTrigger, true);
     globalScene.field.remove(this, destroy);
+    // Local fork (2026-11-27 night): a triple battle's giant layout (P5 / D3) follows a Pokémon that leaves the field
+    // at once (a giant switched out, Roared away, caught or recalled: its neighbours step back, the zoom and the
+    // player's size follow); a faint and a switch-in update it on their own as well. 11-28 review fix: the plain triple
+    // at zoom 1 once nobody is left on the field (followFieldInGiantLayout). Nothing in a plain triple, a single or a
+    // double battle.
+    followFieldInGiantLayout();
   }
 
   /**
@@ -6911,7 +7172,11 @@ export class PlayerPokemon extends Pokemon {
     this.friendship = Math.min(finalFriendship, 255);
     if (this.friendship >= 255) {
       globalScene.validateAchv(achvs.MAX_FRIENDSHIP);
-      awardRibbonsToSpeciesLine(this.species.speciesId, RibbonData.FRIENDSHIP);
+      // Local fork (2026-11-22), review fix: a Pokémon the Session Editor made or changed records no Pokédex ribbon
+      // either (session-editor-flags.ts); its candy and friendship below still count
+      if (!this.sessionEditorEdited) {
+        awardRibbonsToSpeciesLine(this.species.speciesId, RibbonData.FRIENDSHIP);
+      }
     }
 
     let candyFriendshipMultiplier = gameMode.isClassic ? timedEventManager.getClassicFriendshipMultiplier() : 1;
@@ -7065,7 +7330,11 @@ export class PlayerPokemon extends Pokemon {
         }
       }
       if (!globalScene.gameMode.isDaily || this.metBiome > -1) {
-        globalScene.gameData.updateSpeciesDexIvs(this.species.speciesId, this.ivs);
+        // Local fork (2026-11-22): a Pokémon the Session Editor made or changed records nothing in the Pokédex
+        // (session-editor-flags.ts; `setPokemonSeen` and `setPokemonCaught` check it themselves)
+        if (!this.sessionEditorEdited) {
+          globalScene.gameData.updateSpeciesDexIvs(this.species.speciesId, this.ivs);
+        }
         globalScene.gameData.setPokemonSeen(this, false);
         globalScene.gameData.setPokemonCaught(this, false).then(() => updateAndResolve());
       } else {
@@ -7113,6 +7382,8 @@ export class PlayerPokemon extends Pokemon {
         newPokemon.equippedMark = this.equippedMark;
         // Local fork (2026-11-17): an alpha Nincada leaves an alpha Shedinja
         newPokemon.setAlphaBoost(this.alphaBoost);
+        // Local fork (2026-11-22): and an edited one an edited Shedinja (session-editor-flags.ts)
+        newPokemon.sessionEditorEdited = this.sessionEditorEdited;
         newPokemon.customPassiveSpecies = this.customPassiveSpecies.slice();
         newPokemon.moveset = this.moveset.slice();
         newPokemon.moveset = this.copyMoveset();
@@ -7191,7 +7462,21 @@ export class PlayerPokemon extends Pokemon {
         this.loadAssets().then(() => {
           this.calculateStats();
           globalScene.updateModifiers(true, true);
-          this.updateInfo(true).then(() => resolve());
+          // Local fork (2026-11-28): on a triple battle's field the size and the giant layout follow the new form at once,
+          // as an enemy's form change does (Pokemon.changeForm): Max Mushrooms making a G-Max form mid-battle drew it at
+          // 1x until its next summon and left the field plain (or the next wave's P5 / D3 with a 1x giant). Single and
+          // double battles keep the old way (the size follows at the next summon).
+          // 11-28 review fix: only in a giant layout or for a giant form (a plain triple's other form changes as before)
+          let layoutDone: Promise<void> = Promise.resolve();
+          if (
+            isTripleBattleField()
+            && this.isOnField()
+            && (isTripleGiantLayout() || isGiantSpriteScale(this.getSpriteScale()))
+          ) {
+            this.updateScale();
+            layoutDone = globalScene.updateFieldScale();
+          }
+          Promise.all([this.updateInfo(true), layoutDone]).then(() => resolve());
         });
       };
       if (!globalScene.gameMode.isDaily || this.metBiome > -1) {
@@ -7225,6 +7510,11 @@ export class PlayerPokemon extends Pokemon {
     this.fusionCustomPokemonData = pokemon.customPokemonData;
     if (pokemon.pauseEvolutions || this.pauseEvolutions) {
       this.pauseEvolutions = true;
+    }
+    // Local fork (2026-11-22): a fusion with a Pokémon the Session Editor made or changed is such a Pokémon too, and
+    // stays one when unfused (session-editor-flags.ts)
+    if (pokemon.sessionEditorEdited) {
+      this.sessionEditorEdited = true;
     }
 
     globalScene.validateAchv(achvs.SPLICE);
@@ -7721,7 +8011,11 @@ export class EnemyPokemon extends Pokemon {
                     move,
                     ignoreAbility: !p.waveData.abilityRevealed,
                     ignoreSourceAbility: false,
-                    ignoreAllyAbility: !p.getAlly()?.waveData.abilityRevealed,
+                    // Local fork (2026-11-27): unless every field ally of the target has shown its ability (a double
+                    // battle's one ally, as before)
+                    ignoreAllyAbility: !(
+                      p.getFieldAllies().length > 0 && p.getFieldAllies().every(a => a.waveData.abilityRevealed)
+                    ),
                     ignoreSourceAllyAbility: false,
                     isCritical,
                     simulated: true,

@@ -33,7 +33,8 @@ describe("Moves - Synchronoise", () => {
     game.override.battleStyle("double");
     await game.classicMode.startBattle(SpeciesId.BIBAREL, SpeciesId.STARLY);
 
-    const [bibarel, starly, karp1, karp2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [bibarel, starly, , karp1, karp2] = game.scene.getField();
     // Mock 2nd magikarp to be a completely different type
     vi.spyOn(karp2, "getTypes").mockReturnValue([PokemonType.GRASS]);
 

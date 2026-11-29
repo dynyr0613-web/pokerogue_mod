@@ -1501,7 +1501,8 @@ export class DestinyBondTag extends SerializableBattlerTag {
     }
 
     // Don't kill allies or opposing bosses.
-    if (source.getAlly() === pokemon) {
+    // Local fork (2026-11-27): any field ally (two in a triple battle)
+    if (source.isFieldAlly(pokemon)) {
       return false;
     }
 
@@ -2192,6 +2193,12 @@ export class EncoreTag extends MoveRestrictionBattlerTag {
 
 export class HelpingHandTag extends BattlerTag {
   public override readonly tagType = BattlerTagType.HELPING_HAND;
+  /**
+   * Local fork (2026-11-28), stage E: how many Helping Hands this Pokémon got this turn. More than one only in a
+   * triple battle (`HelpingHandAttr`), where they stack multiplicatively (x1.5 each), as in the main series.
+   */
+  public stacks = 1;
+
   constructor(sourceId: number) {
     super(BattlerTagType.HELPING_HAND, BattlerTagLapseType.TURN_END, 1, MoveId.HELPING_HAND, sourceId);
   }
@@ -2203,6 +2210,24 @@ export class HelpingHandTag extends BattlerTag {
       return;
     }
 
+    HelpingHandTag.queueHelpMessage(source, pokemon);
+  }
+
+  /**
+   * Local fork (2026-11-28), stage E: one more Helping Hand from `source` this turn (a triple battle's other ally),
+   * with the same message as the first
+   */
+  addStack(source: Pokemon, pokemon: Pokemon): void {
+    this.stacks++;
+    HelpingHandTag.queueHelpMessage(source, pokemon);
+  }
+
+  /** The power multiplier: x1.5 per Helping Hand */
+  getPowerMultiplier(): number {
+    return 1.5 ** this.stacks;
+  }
+
+  private static queueHelpMessage(source: Pokemon, pokemon: Pokemon): void {
     globalScene.phaseManager.queueMessage(
       i18next.t("battlerTags:helpingHandOnAdd", {
         pokemonNameWithAffix: getPokemonNameWithAffix(source),

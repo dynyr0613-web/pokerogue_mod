@@ -47,5 +47,7 @@
   },
   "friendship": "Friendship",
   "ivs": "IVs",
-  "evs": "EVs"
+  "evs": "EVs",
+  "sessionEditorEdited": "Edited",
+  "sessionEditorEditedTooltip": "Made or changed in the Session Editor\nNot recorded in the Pokédex, marks or achievements"
 }

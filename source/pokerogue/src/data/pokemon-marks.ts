@@ -38,6 +38,7 @@ import { globalScene } from "#app/global-scene";
 import { speciesDataRegistry } from "#app/global-species-data-registry";
 import { speciesEggMoves } from "#balance/egg-moves";
 import { catchableSpecies } from "#data/data-lists";
+import { runLeavesClearRecords } from "#data/session-editor-flags"; // Local fork (2026-11-22)
 import { PokemonMark } from "#enums/pokemon-mark";
 import { SpeciesId } from "#enums/species-id";
 import { PERMANENT_STATS, type PermanentStat, Stat } from "#enums/stat";
@@ -634,7 +635,9 @@ export function awardPartyRibbon(ribbon: PokemonMark): boolean {
  * @returns The ribbon if at least one party member did not have it yet, otherwise `null`
  */
 export function awardEndlessMilestoneRibbon(waveIndex: number): PokemonMark | null {
-  if (!globalScene.gameMode.isEndless) {
+  // Local fork (2026-11-22), review fix: a run the Session Editor saved records no Endless milestone (a clear record,
+  // like the Endless clear's ribbon: session-editor-flags.ts)
+  if (!globalScene.gameMode.isEndless || !runLeavesClearRecords()) {
     return null;
   }
   const ribbon = ENDLESS_MILESTONE_RIBBONS[waveIndex];

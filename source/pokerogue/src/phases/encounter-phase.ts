@@ -7,6 +7,7 @@ import { getPokemonNameWithAffix } from "#app/messages";
 import { activeOverrides } from "#app/overrides";
 import { handleTutorial, Tutorial } from "#app/tutorial";
 import { initEncounterAnims, loadEncounterAnimAssets } from "#data/battle-anims";
+import { fieldPositionFor } from "#data/battle-format"; // Local fork (2026-11-27)
 import { getCharVariantFromDialogue } from "#data/dialogue";
 import { rollTrainerBattleForm, rollWildBattleForm } from "#data/enemy-battle-forms"; // Local fork (2026-11-10)
 import { rollTrainerDynamax, rollWildDynamax } from "#data/enemy-dynamax"; // Local fork (2026-11-18)
@@ -17,7 +18,6 @@ import { BattleType } from "#enums/battle-type";
 import { BattlerIndex } from "#enums/battler-index";
 import { BiomeId } from "#enums/biome-id";
 import { Challenges } from "#enums/challenges";
-import { FieldPosition } from "#enums/field-position";
 import { ModifierPoolType } from "#enums/modifier-pool-type";
 import { MysteryEncounterMode } from "#enums/mystery-encounter-mode";
 import { PlayerGender } from "#enums/player-gender";
@@ -25,6 +25,7 @@ import { SpeciesId } from "#enums/species-id";
 import { TrainerSlot } from "#enums/trainer-slot";
 import { UiMode } from "#enums/ui-mode";
 import { EncounterPhaseEvent } from "#events/battle-scene";
+import { isTripleBattleField, sortFieldDepth } from "#field/battle-slot-layout"; // Local fork (2026-11-27)
 import type { Pokemon } from "#field/pokemon";
 import {
   BoostBugSpawnModifier,
@@ -33,7 +34,7 @@ import {
   overrideModifiers,
   TurnHeldItemTransferModifier,
 } from "#modifiers/modifier";
-import { regenerateModifierPoolThresholds } from "#modifiers/modifier-type";
+import { getPartyLuckValue, regenerateModifierPoolThresholds } from "#modifiers/modifier-type";
 import { getEncounterText } from "#mystery-encounters/encounter-dialogue-utils";
 import { doTrainerExclamation } from "#mystery-encounters/encounter-phase-utils";
 import { getGoldenBugNetSpecies } from "#mystery-encounters/encounter-pokemon-utils";
@@ -41,6 +42,8 @@ import { BattlePhase } from "#phases/battle-phase";
 import { achvs } from "#system/achv";
 import { applyEndlessTrainerBossBars } from "#trainers/endless-boss-bars"; // Local fork (2026-11-13): 08 명세 5번
 import { randSeedInt, randSeedItem } from "#utils/common";
+// Local fork (2026-11-27): the field summons of any field size
+import { queueEnemyFieldSummons, queueNewWavePlayerSummons, queuePlayerCheckSwitches } from "#utils/field-summon-utils";
 import i18next from "i18next";
 import Phaser from "phaser";
 
@@ -145,7 +148,20 @@ export class EncounterPhase extends BattlePhase {
       }
       // Local fork (2026-11-10): a trainer's party was made above, with its battle form
       if (!this.loaded && battle.battleType !== BattleType.TRAINER) {
-        let enemySpecies = globalScene.randomSpecies(battle.waveIndex, level, true);
+        // Local fork (2026-11-26): beside a challenge boss wave's boss stands a normal wild Pokémon (the user: "보스 1 +
+        // 일반 야생 포켓몬"): drawn from the biome's normal pool and never a boss (Battle.isWildBossSlot); every other
+        // wild Pokémon draws exactly as before
+        const bossSlot = battle.isWildBossSlot(e);
+        let enemySpecies = bossSlot
+          ? globalScene.randomSpecies(battle.waveIndex, level, true)
+          : globalScene.arena.randomSpecies(
+              battle.waveIndex,
+              level,
+              0,
+              getPartyLuckValue(globalScene.getPlayerParty()),
+              false,
+              true,
+            );
         // If player has golden bug net, rolls 10% chance to replace non-boss wave wild species from the golden bug net bug pool
         if (
           globalScene.findModifier(m => m instanceof BoostBugSpawnModifier)
@@ -159,7 +175,7 @@ export class EncounterPhase extends BattlePhase {
           enemySpecies,
           level,
           TrainerSlot.NONE,
-          !!globalScene.getEncounterBossSegments(battle.waveIndex, level, enemySpecies),
+          bossSlot && !!globalScene.getEncounterBossSegments(battle.waveIndex, level, enemySpecies),
           this.isEncounterShinyLocked(),
         );
         if (globalScene.currentBattle.isClassicFinalBoss) {
@@ -167,7 +183,7 @@ export class EncounterPhase extends BattlePhase {
         }
         globalScene
           .getPlayerParty()
-          .slice(0, battle.double ? 2 : 1)
+          .slice(0, battle.getBattlerCount()) // Local fork (2026-11-27): every field slot (three in a triple battle)
           .reverse()
           .forEach(playerPokemon => {
             applyAbAttrs("SyncEncounterNatureAbAttr", { pokemon: playerPokemon, target: battle.enemyParty[e] });
@@ -185,7 +201,8 @@ export class EncounterPhase extends BattlePhase {
         rollWildDynamax(battle.enemyParty[e], e);
       }
       const enemyPokemon = globalScene.getEnemyParty()[e];
-      if (e < (battle.double ? 2 : 1)) {
+      // Local fork (2026-11-27): every field slot (three in a triple battle)
+      if (e < battle.getBattlerCount()) {
         enemyPokemon.setX(-66 + enemyPokemon.getFieldPositionOffset()[0]);
         enemyPokemon.fieldSetup(true);
       }
@@ -300,7 +317,8 @@ export class EncounterPhase extends BattlePhase {
         if (battle.isBattleMysteryEncounter()) {
           return false;
         }
-        if (e < (battle.double ? 2 : 1)) {
+        // Local fork (2026-11-27): every field slot (three in a triple battle)
+        if (e < battle.getBattlerCount()) {
           if (battle.battleType === BattleType.WILD) {
             for (const pokemon of globalScene.getField()) {
               applyAbAttrs("PreSummonAbAttr", { pokemon });
@@ -308,7 +326,8 @@ export class EncounterPhase extends BattlePhase {
             globalScene.field.add(enemyPokemon);
             battle.seenEnemyPartyMemberIds.add(enemyPokemon.id);
             const playerPokemon = globalScene.getPlayerPokemon();
-            if (playerPokemon?.isOnField()) {
+            // Local fork (2026-11-27), stage C: a triple battle sorts the whole field once its spots are set (below)
+            if (playerPokemon?.isOnField() && !isTripleBattleField()) {
               globalScene.field.moveBelow(enemyPokemon as Pokemon, playerPokemon);
             }
             enemyPokemon.tint(0, 0.5);
@@ -316,13 +335,18 @@ export class EncounterPhase extends BattlePhase {
             enemyPokemon.setVisible(false);
             globalScene.currentBattle.trainer?.tint(0, 0.5);
           }
-          // Local fork (2026-11-17): the raid's lone boss stays in the middle of its side (endless-raid.ts)
-          if (battle.double && (battle.enemyLevels?.length ?? 0) > 1) {
-            enemyPokemon.setFieldPosition(e ? FieldPosition.RIGHT : FieldPosition.LEFT);
+          // Local fork (2026-11-17): the raid's lone boss stays in the middle of its side (endless-raid.ts).
+          // Local fork (2026-11-27): the spots from the shared layout table (left / right in a double battle as before,
+          // the triple spots in a triple battle)
+          const enemyCount = battle.enemyLevels?.length ?? 0;
+          if (battle.double && enemyCount > 1) {
+            enemyPokemon.setFieldPosition(fieldPositionFor(e, battle.getBattlerCount(), enemyCount));
           }
         }
         return true;
       });
+      // Local fork (2026-11-27), stage C: the triple field's draw order (enemies below players, slot 2 on top)
+      sortFieldDepth();
 
       if (!this.loaded && battle.battleType !== BattleType.MYSTERY_ENCOUNTER) {
         // generate modifiers for MEs, overriding prior ones as applicable
@@ -457,6 +481,14 @@ export class EncounterPhase extends BattlePhase {
       });
     }
 
+    // Local fork (2026-11-27): three wild Pokémon in a triple battle (the Triple Battle challenge)
+    if (enemyField.length >= 3) {
+      return i18next.t("battle:tripleWildAppeared", {
+        pokemonName1: getTitledName(enemyField[0], enemyField[0].getNameToRender()),
+        pokemonName2: getTitledName(enemyField[1], enemyField[1].getNameToRender()),
+        pokemonName3: getTitledName(enemyField[2], enemyField[2].getNameToRender()),
+      });
+    }
     return enemyField.length === 1
       ? i18next.t("battle:singleWildAppeared", {
           // Local fork (2026-11-17): with the title its mark gives it (pokemon-marks.ts), here and below
@@ -500,11 +532,8 @@ export class EncounterPhase extends BattlePhase {
         globalScene.pbTrayEnemy.showPbTray(globalScene.getEnemyParty());
         const doTrainerSummon = () => {
           this.hideEnemyTrainer();
-          const availablePartyMembers = globalScene.getEnemyParty().filter(p => !p.isFainted()).length;
-          globalScene.phaseManager.unshiftNew("SummonPhase", 0, false);
-          if (globalScene.currentBattle.double && availablePartyMembers > 1) {
-            globalScene.phaseManager.unshiftNew("SummonPhase", 1, false);
-          }
+          // Local fork (2026-11-27): one summon per field slot (three in a triple battle), field-summon-utils.ts
+          queueEnemyFieldSummons();
           this.end();
         };
         if (showEncounterMessage) {
@@ -633,37 +662,15 @@ export class EncounterPhase extends BattlePhase {
     }
 
     if (!this.loaded) {
-      const availablePartyMembers = globalScene.getPokemonAllowedInBattle();
-
-      if (!availablePartyMembers[0].isOnField()) {
-        globalScene.phaseManager.pushNew("SummonPhase", 0);
-      }
-
-      if (globalScene.currentBattle.double) {
-        if (availablePartyMembers.length > 1) {
-          globalScene.phaseManager.pushNew("ToggleDoublePositionPhase", true);
-          if (!availablePartyMembers[1].isOnField()) {
-            globalScene.phaseManager.pushNew("SummonPhase", 1);
-          }
-        }
-      } else {
-        if (availablePartyMembers.length > 1 && availablePartyMembers[1].isOnField()) {
-          globalScene.phaseManager.pushNew("ReturnPhase", 1);
-        }
-        globalScene.phaseManager.pushNew("ToggleDoublePositionPhase", false);
-      }
+      // Local fork (2026-11-27): the summons and "switch?" prompts of every field slot (three in a triple battle) from
+      // the shared helpers (field-summon-utils.ts), the same phases as before in single and double battles
+      queueNewWavePlayerSummons();
 
       if (
         globalScene.currentBattle.battleType !== BattleType.TRAINER
         && (globalScene.currentBattle.waveIndex > 1 || !globalScene.gameMode.isDaily)
       ) {
-        const minPartySize = globalScene.currentBattle.double ? 2 : 1;
-        if (availablePartyMembers.length > minPartySize) {
-          globalScene.phaseManager.pushNew("CheckSwitchPhase", 0, globalScene.currentBattle.double);
-          if (globalScene.currentBattle.double) {
-            globalScene.phaseManager.pushNew("CheckSwitchPhase", 1, globalScene.currentBattle.double);
-          }
-        }
+        queuePlayerCheckSwitches("spare");
       }
     }
     handleTutorial(Tutorial.ACCESS_MENU).then(() => super.end());

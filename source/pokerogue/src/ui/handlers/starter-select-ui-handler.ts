@@ -1111,7 +1111,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         // This prevents repeated rapid button presses from adding duplicate starters to the party
         this.blockInput = true;
 
-        if (this.partyStarterIds.length >= 6) {
+        if (this.partyStarterIds.length >= PLAYER_PARTY_MAX_SIZE) {
           this.blockInput = false;
           error = true;
           break;
@@ -1119,6 +1119,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
 
         const currentPartyValue = getPartyValue(this.partyStarterIds);
         const validStarters = this.filteredStarterIds.filter(starterId => {
+          // Local fork (2026-11-22): copies of a species can be taken through its menu ("시작할때 똑같은 놈들을
+          // 여러마리 들고갈수 있다던가"), but the random pick still never takes one already in the party
           const [isDupe] = this.isInParty(starterId);
           const starterCost = globalScene.gameData.getSpeciesStarterValue(starterId);
           const isValidForChallenge = checkStarterValidForChallenge(
@@ -1636,7 +1638,12 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       starterContainer = this.starterContainers[this.cursor];
     }
 
-    const [isDupe, removeIndex]: [boolean, number] = this.isInParty(this.lastStarterId);
+    const [isDupe]: [boolean, number] = this.isInParty(this.lastStarterId);
+    // Local fork (2026-11-22): the party slot the menu was opened on, when it was opened from the party column
+    const menuPartyIndex =
+      this.partyCursorObj.visible && this.partyStarterIds[this.partyIconsCursorIndex] === this.lastStarterId
+        ? this.partyIconsCursorIndex
+        : -1;
 
     const isPartyValid = this.isPartyValid();
     const isValidForChallenge = checkStarterValidForChallenge(
@@ -1647,9 +1654,11 @@ export class StarterSelectUiHandler extends MessageUiHandler {
 
     const currentPartyValue = getPartyValue(this.partyStarterIds);
     const newCost = globalScene.gameData.getSpeciesStarterValue(this.lastStarterId);
+    // Local fork (2026-11-22): a species already in the party can be added again, as another copy with the same
+    // settings that costs its full points (the user: "시작할때 똑같은 놈들을 여러마리 들고갈수 있다던가"); the menu then
+    // offers both adding and removing
     if (
-      !isDupe
-      && isValidForChallenge
+      isValidForChallenge
       && currentPartyValue + newCost <= getRunValueLimit()
       && this.partyStarterIds.length < PLAYER_PARTY_MAX_SIZE
     ) {
@@ -1663,15 +1672,14 @@ export class StarterSelectUiHandler extends MessageUiHandler {
             true,
           );
 
-          if (isDupe || !isValidForChallenge || !isOverValueLimit) {
+          if (!isValidForChallenge || !isOverValueLimit || this.partyStarterIds.length >= PLAYER_PARTY_MAX_SIZE) {
             // this should be redundant as there is now a trigger for when a pokemon can't be added to party
             ui.playError();
             return true;
           }
 
-          this.starterCursorObjs[this.partyStarterIds.length]
-            .setVisible(true)
-            .setPosition(this.cursorObj.x, this.cursorObj.y);
+          // Local fork (2026-11-22): the box highlight is placed by addToParty, on the species' box icon (the menu can
+          // now add from the party column too, where the box cursor is somewhere else)
           const dexAttr = getDexAttrFromPreferences(this.lastStarterId, this.starterPreferences[this.lastStarterId]);
           const { teraType, abilityIndex, natureIndex } = getStarterDetailsFromPreferences(
             this.lastStarterId,
@@ -1692,11 +1700,18 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         },
         noSoundEffects: true,
       });
-    } else if (isDupe) {
+    }
+    if (isDupe) {
       options.push({
         label: i18next.t("starterSelectUiHandler:removeFromParty"),
         handler: () => {
-          this.popPartyStarter(removeIndex);
+          // Local fork (2026-11-22): from the party column the slot the menu was opened on goes; from the box, the
+          // species' last copy
+          const partyIndexes = this.getPartyIndexes(this.lastStarterId);
+          const removeIndex = partyIndexes.includes(menuPartyIndex) ? menuPartyIndex : partyIndexes.at(-1);
+          if (removeIndex != null) {
+            this.popPartyStarter(removeIndex);
+          }
           ui.setMode(UiMode.STARTER_SELECT);
           return true;
         },
@@ -1881,8 +1896,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
           persistentStarterData.alphaEnabled = enabled;
           starterData.alphaEnabled = enabled;
           // A starter already in the party keeps its own copy of the choice
-          const partyIndex = this.partyStarterIds.indexOf(this.lastStarterId);
-          if (partyIndex > -1) {
+          // Local fork (2026-11-22): every copy of it in the party
+          for (const partyIndex of this.getPartyIndexes(this.lastStarterId)) {
             // Local fork (2026-11-17): from the challenge copy, as addToParty does
             this.partyStarters[partyIndex].alphaBoost = getStarterAlphaBoost(starterData);
           }
@@ -1919,6 +1934,13 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         handler: () => {
           starterData.passiveAttr ^= PassiveAttr.ENABLED;
           persistentStarterData.passiveAttr ^= PassiveAttr.ENABLED;
+          // Local fork (2026-11-22): the copies already in the party follow the switch too (upstream left a starter in
+          // the party with the passive it was added with)
+          for (const partyIndex of this.getPartyIndexes(this.lastStarterId)) {
+            this.partyStarters[partyIndex].passive =
+              (starterData.passiveAttr & (PassiveAttr.ENABLED | PassiveAttr.UNLOCKED))
+              === (PassiveAttr.ENABLED | PassiveAttr.UNLOCKED);
+          }
           ui.setMode(UiMode.STARTER_SELECT);
           this.setStarterDetails(this.lastStarterId);
           return true;
@@ -2060,8 +2082,9 @@ export class StarterSelectUiHandler extends MessageUiHandler {
                 this.starterSummary.updateName(
                   name.length > 0 ? name : speciesDataRegistry.getSpecies(this.lastStarterId).name,
                 );
-                if (isDupe) {
-                  this.partyStarters[removeIndex].nickname = starterPreferences.nickname;
+                // Local fork (2026-11-22): every copy in the party
+                for (const partyIndex of this.getPartyIndexes(this.lastStarterId)) {
+                  this.partyStarters[partyIndex].nickname = starterPreferences.nickname;
                 }
                 ui.setMode(UiMode.STARTER_SELECT);
               },
@@ -2098,9 +2121,9 @@ export class StarterSelectUiHandler extends MessageUiHandler {
             if (activeOverrides.FREE_CANDY_UPGRADE_OVERRIDE || candyCount >= passiveCost) {
               persistentStarterData.passiveAttr |= PassiveAttr.UNLOCKED | PassiveAttr.ENABLED;
               starterData.passiveAttr = persistentStarterData.passiveAttr;
-              // isDupe indicates that the starter is in the party; removeIndex tells us where
-              if (isDupe) {
-                this.partyStarters[removeIndex].passive = true;
+              // Local fork (2026-11-22): every copy of the starter in the party
+              for (const partyIndex of this.getPartyIndexes(this.lastStarterId)) {
+                this.partyStarters[partyIndex].passive = true;
               }
               if (!activeOverrides.FREE_CANDY_UPGRADE_OVERRIDE) {
                 persistentStarterData.candyCount -= passiveCost;
@@ -2153,8 +2176,9 @@ export class StarterSelectUiHandler extends MessageUiHandler {
             }
             persistentStarterData[candyMark.field] = true;
             starterData[candyMark.field] = true;
-            if (isDupe) {
-              this.partyStarters[removeIndex][candyMark.field] = true;
+            // Local fork (2026-11-22): every copy of the starter in the party
+            for (const partyIndex of this.getPartyIndexes(this.lastStarterId)) {
+              this.partyStarters[partyIndex][candyMark.field] = true;
             }
             if (!activeOverrides.FREE_CANDY_UPGRADE_OVERRIDE) {
               persistentStarterData.candyCount -= candyMarkCost;
@@ -2423,6 +2447,10 @@ export class StarterSelectUiHandler extends MessageUiHandler {
    * @param starterId - The starter to check
    * @returns A tuple with a boolean indicating whether the starter is a duplicate
    * and the index of the starter if it is a duplicate
+   * @remarks
+   * Local fork (2026-11-22): a species can be in the party several times (the user: "시작할때 똑같은 놈들을 여러마리
+   * 들고갈수 있다던가"), and the index is only its FIRST copy. Nothing reads it any more; use {@linkcode getPartyIndexes}
+   * for every copy, e.g. to change or remove one.
    */
   private isInParty(starterId: StarterSpeciesId): [isDupe: boolean, removeIndex: number] {
     let removeIndex = 0;
@@ -2435,6 +2463,40 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       }
     }
     return [isDupe, removeIndex];
+  }
+
+  /**
+   * Local fork (2026-11-22): the party slots that hold a starter. A species can be taken several times (the user:
+   * "시작할때 똑같은 놈들을 여러마리 들고갈수 있다던가"); its copies share the species' one set of settings, so whatever
+   * changes the starter changes every slot listed here.
+   * @param starterId - The starter to look for
+   * @returns The indexes of its copies in the party, in party order (empty if it is not in the party)
+   */
+  private getPartyIndexes(starterId: StarterSpeciesId): number[] {
+    const indexes: number[] = [];
+    this.partyStarterIds.forEach((id, s) => {
+      if (id === starterId) {
+        indexes.push(s);
+      }
+    });
+    return indexes;
+  }
+
+  /**
+   * Local fork (2026-11-22): put a party slot's box highlight on its species' icon in the box, or hide it when that
+   * species is not on the screen. Several copies of a species share that icon.
+   * @param index - The party slot
+   */
+  private placePartyHighlight(index: number): void {
+    const highlight = this.starterCursorObjs[index];
+    const starterId = this.partyStarterIds[index];
+    const container =
+      starterId == null ? undefined : this.starterContainers.find(c => c.visible && c.species?.speciesId === starterId);
+    if (container) {
+      highlight.setPosition(container.x - 1, container.y + 1).setVisible(true);
+    } else {
+      highlight.setVisible(false);
+    }
   }
 
   /**
@@ -2501,6 +2563,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
 
     this.partyStarters.push(starter);
     this.partyStarterIds.push(starterId);
+    // Local fork (2026-11-22): the new slot's box highlight (it was placed at the box cursor by the menu only)
+    this.placePartyHighlight(this.partyStarterIds.length - 1);
     speciesDataRegistry.getPokemonSpeciesForm(species.speciesId, props.formIndex).cry();
     this.updateInstructions();
   }
@@ -2522,6 +2586,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
   /**
    * Flip one species of the shown starter's line between the base game's passive and ours, on every
    * given starter data entry (the shown copy and the saved one), and on the starter if it is already in the party.
+   * Local fork (2026-11-22): on every copy of the starter in the party, since a species can be taken several times.
    */
   private togglePassiveChoice(speciesId: SpeciesId, ...entries: StarterDataEntry[]): void {
     for (const entry of entries) {
@@ -2531,17 +2596,24 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         : [...chosen, speciesId];
     }
     // A starter already in the party keeps its own copy of the choice
-    const partyIndex = this.partyStarterIds.indexOf(this.lastStarterId);
-    if (partyIndex > -1) {
+    // Local fork (2026-11-22): every copy of it in the party, each with its own list
+    for (const partyIndex of this.getPartyIndexes(this.lastStarterId)) {
       this.partyStarters[partyIndex].customPassiveSpecies =
         globalScene.gameData.starterData[this.lastStarterId].customPassiveSpecies?.slice() ?? [];
     }
     this.hasChangedPassiveChoice = true;
   }
 
-  private updatePartyIcon(starterId: StarterSpeciesId, index: number): void {
-    const species = speciesDataRegistry.getSpecies(starterId);
-    const { female, formIndex, shiny, variant } = this.getStarterDexAttrPropsFromPreferences(starterId);
+  /**
+   * Local fork (2026-11-22): draws a party slot's icon from the slot's own starter (it was drawn from the species'
+   * preferences, which are the same thing as long as copies share them, but the slot is what the run starts with)
+   * @param index - The party slot
+   */
+  private updatePartyIcon(index: number): void {
+    const starter = this.partyStarters[index];
+    const species = speciesDataRegistry.getSpecies(starter.speciesId);
+    const { formIndex, shiny, variant } = starter;
+    const female = starter.female ?? false;
     this.partyIcons[index]
       .setTexture(species.getIconAtlasKey(formIndex, shiny, variant))
       .setFrame(species.getIconId(female, formIndex, shiny, variant));
@@ -2605,10 +2677,11 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       return;
     }
 
-    for (const [index, starterId] of this.partyStarterIds.entries()) {
-      if (starterId === id) {
-        this.partyStarters[index].moveset = this.starterMoveset;
-      }
+    // Local fork (2026-11-22): each copy of the species in the party gets an array of its own, so the copies' Starter
+    // objects stay independent on the starter screen (the move swap menu changes `this.starterMoveset` in place). The
+    // run never shares the array either way: each Pokémon builds its own moveset from it.
+    for (const index of this.getPartyIndexes(id)) {
+      this.partyStarters[index].moveset = this.starterMoveset.slice() as StarterMoveset;
     }
   }
 
@@ -2875,10 +2948,9 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         pokerusCursorIndex++;
       }
 
-      if (this.partyStarterIds.includes(starterId)) {
-        this.starterCursorObjs[this.partyStarterIds.indexOf(starterId)]
-          .setPosition(container.x - 1, container.y + 1)
-          .setVisible(true);
+      // Local fork (2026-11-22): the highlight of every copy of the species in the party (one slot's highlight each)
+      for (const partyIndex of this.getPartyIndexes(starterId)) {
+        this.starterCursorObjs[partyIndex].setPosition(container.x - 1, container.y + 1).setVisible(true);
       }
 
       this.updateStarterValueLabel(container);
@@ -3105,14 +3177,10 @@ export class StarterSelectUiHandler extends MessageUiHandler {
 
     this.starterSummary.setStarterDetails(starterId, starterDetails);
 
-    const [isInParty, partyIndex]: [boolean, number] = this.isInParty(starterId);
-    if (isInParty) {
-      this.updatePartyIcon(starterId, partyIndex);
-    }
-
     // If the starter is in the party, update the information in the party
-    const starterIndex = this.partyStarterIds.indexOf(starterId);
-    if (starterIndex > -1) {
+    // Local fork (2026-11-22): in every copy of it, whose icons are then drawn from that (the copies share the species'
+    // settings; the user: "시작할때 똑같은 놈들을 여러마리 들고갈수 있다던가")
+    for (const starterIndex of this.getPartyIndexes(starterId)) {
       const starter = this.partyStarters[starterIndex];
       starter.shiny = shiny;
       starter.variant = variant;
@@ -3121,6 +3189,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       starter.abilityIndex = abilityIndex;
       starter.nature = natureIndex;
       starter.teraType = teraType;
+      this.updatePartyIcon(starterIndex);
     }
 
     const currentContainer = this.starterContainers.find(p => p.species.speciesId === starterId);
@@ -3273,13 +3342,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
     this.partyStarters.splice(index, 1);
 
     for (let s = 0; s < this.partyStarterIds.length; s++) {
-      const starterId = this.partyStarterIds[s];
-      const species = speciesDataRegistry.getSpecies(starterId);
-      const { female, formIndex, shiny, variant } = this.getStarterDexAttrPropsFromPreferences(starterId);
-      this.partyIcons[s]
-        .setTexture(species.getIconAtlasKey(formIndex, shiny, variant))
-        .setFrame(species.getIconId(female, formIndex, shiny, variant));
-      this.checkIconId(this.partyIcons[s], species, female, formIndex, shiny, variant);
+      // Local fork (2026-11-22): from the slot's own starter (several slots can hold one species)
+      this.updatePartyIcon(s);
       if (s >= index) {
         this.starterCursorObjs[s]
           .setPosition(this.starterCursorObjs[s + 1].x, this.starterCursorObjs[s + 1].y)
@@ -3374,7 +3438,9 @@ export class StarterSelectUiHandler extends MessageUiHandler {
     }
     let isPartyValid = this.isPartyValid();
     if (addingToParty) {
-      const starterId = this.starterContainers[this.cursor].species.speciesId as StarterSpeciesId;
+      // Local fork (2026-11-22): the starter being added is the one the menu or the random pick is on; the box cursor's
+      // container is another one when adding from the party column (or after a random pick)
+      const starterId = this.lastStarterId;
       const isNewPokemonValid = checkStarterValidForChallenge(
         starterId,
         this.getStarterDexAttrPropsFromPreferences(starterId),

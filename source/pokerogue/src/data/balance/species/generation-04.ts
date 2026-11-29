@@ -9774,7 +9774,10 @@ export function initGenerationFour(): SpeciesDataMapConfig {
           type2: PokemonType.STEEL,
           height: 2.8,
           weight: 570,
-          ability1: AbilityId.FLASH_FIRE,
+          // Local fork (2026-11-26): Water Compaction, revealed for Pokémon Champions Regulation M-D (the user: "이번에
+          // 포켓로그에 새로 미공개 메진 특성 공개됐다는거 적용해주세요"); was upstream's placeholder FLASH_FIRE. The hidden
+          // slot keeps the fork's D12 extra ability (Desolate Land), as the other D12 Megas keep theirs
+          ability1: AbilityId.WATER_COMPACTION,
           ability2: AbilityId.NONE,
           abilityHidden: AbilityId.DESOLATE_LAND, // Local fork (2026-11-20): D12 extra ability in the hidden slot (the user: "숨겨진 칸으로"), was FLASH_FIRE
           baseTotal: 700,

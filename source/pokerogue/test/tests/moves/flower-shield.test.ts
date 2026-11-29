@@ -33,7 +33,8 @@ describe("Moves - Flower Shield", () => {
     game.override.battleStyle("double");
     await game.classicMode.startBattle(SpeciesId.CHERRIM, SpeciesId.FEEBAS);
 
-    const [cherrim, feebas, karp1, karp2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [cherrim, feebas, , karp1, karp2] = game.scene.getField();
     karp1.summonData.types = [PokemonType.GRASS];
 
     game.move.use(MoveId.FLOWER_SHIELD, BattlerIndex.PLAYER);
@@ -84,7 +85,8 @@ describe("Moves - Flower Shield", () => {
     game.override.battleStyle("double");
     await game.classicMode.startBattle(SpeciesId.CHERRIM);
 
-    const [cherrim, _, karp1, karp2] = game.scene.getField();
+    // Local fork (2026-11-27): getField() has six battler slots now (PLAYER_3 at 2, the enemy from 3)
+    const [cherrim, _, , karp1, karp2] = game.scene.getField();
 
     // Hide cherrim while enemies use Flower Shield
     game.move.use(MoveId.DIG, BattlerIndex.PLAYER, BattlerIndex.ENEMY);

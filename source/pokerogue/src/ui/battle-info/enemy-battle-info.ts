@@ -5,8 +5,14 @@ import { TextStyle } from "#enums/text-style";
 import { TypeHints } from "#enums/type-hints";
 import type { EnemyPokemon } from "#field/pokemon";
 import { BattleFlyout } from "#ui/battle-flyout";
-import type { BattleInfoParamList } from "#ui/battle-info";
+import type { AlphaElement, BattleInfoParamList, LayoutElement } from "#ui/battle-info";
 import { BattleInfo, TITLE_STALE } from "#ui/battle-info";
+import {
+  TRIPLE_STRIP_HEIGHT,
+  TRIPLE_STRIP_LABEL_END,
+  TRIPLE_STRIP_LABEL_TEXTURE,
+  TRIPLE_STRIP_LAYOUT,
+} from "#ui/battle-info-strips";
 import { addTextObject } from "#ui/text";
 import { addWindow, WindowVariant } from "#ui/ui-theme";
 import { getLocalizedSpriteKey } from "#utils/common";
@@ -30,6 +36,13 @@ export class EnemyBattleInfo extends BattleInfo {
   protected effectivenessWindow: Phaser.GameObjects.NineSlice;
   protected effectivenessText: Phaser.GameObjects.Text;
   protected currentEffectiveness?: string | undefined;
+  /**
+   * Local fork (2026-11-27): a triple battle's strip shows the hint as a one-line label right of it (the window above
+   * is 20 px high and would cover the next strip): the strip's end, cut by the recipe, as a 3-slice
+   */
+  protected stripEffectiveness: Phaser.GameObjects.Container;
+  protected stripEffectivenessWindow: Phaser.GameObjects.NineSlice;
+  protected stripEffectivenessText: Phaser.GameObjects.Text;
 
   // #endregion Type effectiveness hint objects
 
@@ -39,6 +52,41 @@ export class EnemyBattleInfo extends BattleInfo {
 
   override getTextureName(): string {
     return this.boss ? "pbinfo_enemy_boss" : "pbinfo_enemy_mini";
+  }
+
+  /** Local fork (2026-11-27): the owned icon, the ribbon, the flyout and the hint window move with the box */
+  protected override getLayoutElements(): LayoutElement[] {
+    return [
+      ...super.getLayoutElements(),
+      this.ownedIcon,
+      this.championRibbon,
+      this.flyoutMenu,
+      this.effectivenessContainer,
+    ];
+  }
+
+  /** Local fork (2026-11-27): the strip leaves out the owned icon, the ribbon and the flyout */
+  protected override getStripHiddenElements(): AlphaElement[] {
+    return [...super.getStripHiddenElements(), this.ownedIcon, this.championRibbon, this.flyoutMenu];
+  }
+
+  /** Local fork (2026-11-27): a boss's box has the long bar */
+  protected override getNormalHpBarTexture(): string {
+    return this.boss ? "overlay_hp_boss" : "overlay_hp";
+  }
+
+  /**
+   * Local fork (2026-11-27): after a layout change the strip's label goes right of the strip, a boss's segment
+   * dividers are drawn on the bar shown now (the strip's 48 px, or the boss box's), and the hint shows in its place
+   */
+  protected override onLayoutChanged(): void {
+    super.onLayoutChanged();
+    this.stripEffectiveness.setPosition(TRIPLE_STRIP_LAYOUT.labelX + this.stripDx, 0);
+    const pokemon = this.infoPokemon as EnemyPokemon | null;
+    if (this.boss && pokemon != null) {
+      this.updateBossSegmentDividers(pokemon);
+    }
+    this.updateEffectiveness(this.currentEffectiveness);
   }
 
   override constructTypeIcons(): void {
@@ -96,6 +144,34 @@ export class EnemyBattleInfo extends BattleInfo {
     this.effectivenessWindow = addWindow(0, 0, 0, 20, undefined, false, undefined, undefined, WindowVariant.XTHIN);
 
     this.effectivenessContainer.add([this.effectivenessWindow, this.effectivenessText]);
+
+    // Local fork (2026-11-27): the triple battle strip's label (see the field)
+    this.stripEffectivenessWindow = globalScene.add
+      .nineslice(
+        0,
+        0,
+        TRIPLE_STRIP_LABEL_TEXTURE,
+        undefined,
+        TRIPLE_STRIP_LABEL_END * 2,
+        TRIPLE_STRIP_HEIGHT,
+        TRIPLE_STRIP_LABEL_END,
+        TRIPLE_STRIP_LABEL_END,
+        0,
+        0,
+      )
+      .setOrigin(0, 0.5);
+    this.stripEffectivenessText = addTextObject(
+      TRIPLE_STRIP_LAYOUT.labelTextX,
+      TRIPLE_STRIP_LAYOUT.nameY,
+      "",
+      TextStyle.BATTLE_INFO,
+    ).setOrigin(0);
+    this.stripEffectiveness = globalScene.add
+      .container(0, 0)
+      .setName("container_strip_effectiveness")
+      .setVisible(false);
+    this.stripEffectiveness.add([this.stripEffectivenessWindow, this.stripEffectivenessText]);
+    this.add(this.stripEffectiveness);
   }
 
   override initInfo(pokemon: EnemyPokemon): void {
@@ -152,6 +228,10 @@ export class EnemyBattleInfo extends BattleInfo {
    */
   updateEffectiveness(effectiveness?: string) {
     this.currentEffectiveness = effectiveness;
+    // Local fork (2026-11-27): a triple battle's strip has its one-line label instead
+    if (this.updateStripEffectiveness(effectiveness)) {
+      return;
+    }
 
     if (
       settings.display.typeHintsMode === TypeHints.OFF
@@ -168,9 +248,40 @@ export class EnemyBattleInfo extends BattleInfo {
   }
 
   /**
+   * Local fork (2026-11-27): the triple battle strip's hint label: shown right of the strip as the window would be
+   * (Type Hints on, a hint given, the flyout closed); the window stays hidden while the strip shows
+   * @returns Whether the strip shows (then the window is not used)
+   */
+  private updateStripEffectiveness(effectiveness?: string): boolean {
+    const strip = this.isStripLayout();
+    const show =
+      strip
+      && settings.display.typeHintsMode !== TypeHints.OFF
+      && effectiveness !== undefined
+      && !this.flyoutMenu.flyoutVisible;
+    if (show) {
+      this.stripEffectivenessText.setText(effectiveness);
+      this.stripEffectivenessWindow.width = Math.max(
+        TRIPLE_STRIP_LABEL_END * 2,
+        TRIPLE_STRIP_LAYOUT.labelTextX * 2 + this.stripEffectivenessText.displayWidth,
+      );
+    }
+    this.stripEffectiveness.setVisible(show);
+    if (strip) {
+      this.effectivenessContainer.setVisible(false);
+    }
+    return strip;
+  }
+
+  /**
    * Request the flyoutMenu to toggle if available and hides or shows the effectiveness window where necessary
    */
   toggleFlyout(visible: boolean): void {
+    // Local fork (2026-11-27): a triple battle's strip opens into the double battle's box for the flyout too
+    if (this.tripleSlot !== null) {
+      this.flyoutHeld = visible;
+      this.updateTripleExpansion();
+    }
     this.flyoutMenu.toggleFlyout(visible);
 
     if (visible) {
@@ -182,6 +293,11 @@ export class EnemyBattleInfo extends BattleInfo {
 
   updateBossSegments(pokemon: EnemyPokemon): void {
     const boss = !!pokemon.bossSegments;
+    // Local fork (2026-11-27): the code below changes the double battle's box; a triple battle's strip is laid over it
+    if (boss !== this.boss && this.tripleSlot !== null) {
+      this.withNormalLayout(() => this.updateBossSegments(pokemon));
+      return;
+    }
 
     if (boss !== this.boss) {
       this.boss = boss;
@@ -227,6 +343,8 @@ export class EnemyBattleInfo extends BattleInfo {
 
     if (this.boss && this.bossSegments > 1) {
       const isLegacyUiTheme = settings.isLegacyTheme;
+      // Local fork (2026-11-27): a triple battle's strip keeps the 48-px bar (two rows): its dividers cross both
+      const strip = this.isStripLayout();
       const maxHp = pokemon.getMaxHp();
       for (let s = 1; s < this.bossSegments; s++) {
         const dividerX = (Math.round((maxHp / this.bossSegments) * s) / maxHp) * this.hpBar.width;
@@ -234,14 +352,14 @@ export class EnemyBattleInfo extends BattleInfo {
           0,
           0,
           1,
-          this.hpBar.height - (isLegacyUiTheme ? 0 : 1),
+          strip ? this.hpBar.height : this.hpBar.height - (isLegacyUiTheme ? 0 : 1),
           pokemon.bossSegmentIndex >= s ? 0xffffff : 0x404040,
         );
         divider.setOrigin(0.5, 0).setName("hpBar_divider_" + s.toString());
         this.add(divider);
         this.moveBelow(divider as Phaser.GameObjects.GameObject, this.statsContainer);
 
-        divider.setPositionRelative(this.hpBar, dividerX, isLegacyUiTheme ? 0 : 1);
+        divider.setPositionRelative(this.hpBar, dividerX, strip || isLegacyUiTheme ? 0 : 1);
         this.hpBarSegmentDividers.push(divider);
       }
     }

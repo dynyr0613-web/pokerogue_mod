@@ -32,6 +32,9 @@ export class TurnInitPhase extends FieldPhase {
         } else if (
           allowedPokemon.length >= globalScene.currentBattle.getBattlerCount()
           || (globalScene.currentBattle.double && !allowedPokemon[0].isActive(true))
+          // Local fork (2026-11-27): in a triple battle, whenever a legal Pokémon waits off the field (the double-battle
+          // count above can miss one: two legal on the field and none in the back still counts 2 < 3 there)
+          || (globalScene.currentBattle.getBattlerCount() >= 3 && allowedPokemon.some(a => !a.isActive(true)))
         ) {
           // If there is at least one pokemon in the back that is legal to switch in, force a switch.
           p.switchOut();

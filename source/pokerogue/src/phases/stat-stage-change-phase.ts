@@ -9,6 +9,7 @@ import { ArenaTagSide } from "#enums/arena-tag-side";
 import { ArenaTagType } from "#enums/arena-tag-type";
 import { type BattleStat, getStatKey, getStatStageChangeDescriptionKey, Stat } from "#enums/stat";
 import { StatChangeSource } from "#enums/stat-change-source";
+import { wideStatArrowOrigin } from "#field/battle-slot-layout"; // Local fork (2026-11-27 evening)
 import type { Pokemon } from "#field/pokemon";
 import { applyClearAmulet } from "#modifiers/battle-held-items"; // Local fork (2026-11-11): Clear Amulet
 import { ResetNegativeStatStageModifier } from "#modifiers/modifier";
@@ -173,8 +174,9 @@ export class StatStageChangePhase extends PokemonPhase {
     applyAbAttrs("ProtectStatAbAttr", abAttrParams);
     applyAbAttrs("ConditionalUserFieldProtectStatAbAttr", abAttrParams);
 
-    const ally = pokemon.getAlly();
-    if (ally != null) {
+    // Local fork (2026-11-27): every field ally (Flower Veil from either of two allies in a triple battle; a double
+    // battle's one ally, as before)
+    for (const ally of pokemon.getFieldAllies()) {
       applyAbAttrs("ConditionalUserFieldProtectStatAbAttr", { ...abAttrParams, pokemon: ally });
     }
 
@@ -383,10 +385,16 @@ export class StatStageChangePhase extends PokemonPhase {
    * @param onComplete - Callback for after the animation completes
    */
   private async playStatChangeAnimation(pokemon: Pokemon): Promise<void> {
-    const scale = pokemon.getSpriteScale() * globalScene.field.scale;
+    // Local fork (2026-11-27 night): the size the Pokémon is drawn at (P5's 0.75 for the player's side; as before elsewhere)
+    const scale = pokemon.getFieldSpriteScale() * globalScene.field.scale;
 
-    const tileX = (this.player ? 106 : 236) * scale;
-    const tileY = ((this.player ? 148 : 84) + (this.isIncrease ? 160 : 0)) * scale;
+    // Local fork (2026-11-27 evening), D3 QA fix: in a triple battle's giant layout (D3's 0.6 zoom, P5's feet tables) the
+    // tile starts at the Pokémon's own feet on screen (the old placement left a fall's arrows above most Pokémon there);
+    // anywhere else exactly as before
+    const [tileX, tileY] = wideStatArrowOrigin(pokemon, this.isIncrease) ?? [
+      (this.player ? 106 : 236) * scale,
+      ((this.player ? 148 : 84) + (this.isIncrease ? 160 : 0)) * scale,
+    ];
     const tileWidth = 156 * scale;
     const tileHeight = 316 * scale;
 

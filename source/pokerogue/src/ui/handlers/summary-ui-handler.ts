@@ -112,6 +112,8 @@ export class SummaryUiHandler extends UiHandler {
   private candyOverlay: Phaser.GameObjects.Sprite;
   private candyCountText: Phaser.GameObjects.Text;
   private championRibbon: Phaser.GameObjects.Image;
+  /** Local fork (2026-11-22): "편집됨" on a Pokémon the Session Editor made or changed (session-editor-flags.ts) */
+  private sessionEditorEditedText: Phaser.GameObjects.Text;
   private statusContainer: Phaser.GameObjects.Container;
   private status: Phaser.GameObjects.Image;
   /** The pixel button prompt indicating a passive is unlocked */
@@ -292,6 +294,26 @@ export class SummaryUiHandler extends UiHandler {
     this.summaryContainer.add(this.championRibbon);
     this.championRibbon.setVisible(false);
 
+    // Local fork (2026-11-22): a Pokémon the Session Editor made or changed says so at the right end of the
+    // friendship row, with what it means on hover
+    this.sessionEditorEditedText = addTextObject(
+      98,
+      -64,
+      i18next.t("pokemonSummary:sessionEditorEdited"),
+      TextStyle.SUMMARY_RED,
+      {
+        fontSize: "56px",
+      },
+    );
+    this.sessionEditorEditedText.setOrigin(1, 0);
+    this.sessionEditorEditedText.setInteractive();
+    this.sessionEditorEditedText.on("pointerover", () =>
+      globalScene.ui.showTooltip("", i18next.t("pokemonSummary:sessionEditorEditedTooltip"), true),
+    );
+    this.sessionEditorEditedText.on("pointerout", () => globalScene.ui.hideTooltip());
+    this.sessionEditorEditedText.setVisible(false);
+    this.summaryContainer.add(this.sessionEditorEditedText);
+
     this.levelText = addTextObject(24, -17, "", TextStyle.SUMMARY_ALT);
     this.levelText.setOrigin(0, 1);
     this.summaryContainer.add(this.levelText);
@@ -471,6 +493,7 @@ export class SummaryUiHandler extends UiHandler {
     } else {
       this.championRibbon.setVisible(false);
     }
+    this.sessionEditorEditedText.setVisible(this.pokemon.sessionEditorEdited);
 
     let currentFriendship = globalScene.gameData.starterData[this.pokemon.species.getRootSpeciesId()].friendship;
     if (!currentFriendship || currentFriendship === undefined) {

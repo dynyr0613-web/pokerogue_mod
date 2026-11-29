@@ -57,6 +57,11 @@ export class PokemonData {
    * other Pokémon's saves are unchanged
    */
   declare public alphaBoost?: number | undefined;
+  /**
+   * Local fork (2026-11-22): made or changed by the Session Editor (`Pokemon.sessionEditorEdited`,
+   * session-editor-flags.ts); only set when `true`, so other Pokémon's saves are unchanged
+   */
+  declare public sessionEditorEdited?: boolean | undefined;
   public nature: Nature;
   public moveset: PokemonMove[];
   public status: Status | null;
@@ -158,6 +163,10 @@ export class PokemonData {
     const alphaBoost = normalizeAlphaBoost(source.alphaBoost);
     if (alphaBoost > 0) {
       this.alphaBoost = alphaBoost;
+    }
+    // Local fork (2026-11-22): the Session Editor's mark, see the field
+    if (source.sessionEditorEdited === true) {
+      this.sessionEditorEdited = true;
     }
 
     // TODO: Can't we move some of this verification stuff to an upgrade script?

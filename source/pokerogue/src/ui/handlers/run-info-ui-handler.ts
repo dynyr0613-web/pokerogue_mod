@@ -1,8 +1,10 @@
 import { globalScene } from "#app/global-scene";
 import { settings } from "#app/global-settings-manager";
 import { withEndlessCapMode } from "#balance/endless-balance";
+import { challengeFieldSizeOf } from "#data/battle-format";
 import { getNatureName, getNatureStatMultiplier } from "#data/nature";
 import { getPokeballAtlasKey } from "#data/pokeball";
+import { isSessionEditedBySessionEditor } from "#data/session-editor-flags"; // Local fork (2026-11-22)
 import { getTypeRgb } from "#data/type";
 import { BattleType } from "#enums/battle-type";
 import { Button } from "#enums/buttons";
@@ -32,6 +34,11 @@ import { toCamelCase } from "#utils/strings";
 import i18next from "i18next";
 import Phaser from "phaser";
 import RoundRectangle from "phaser4-rex-plugins/plugins/roundrectangle";
+
+/** Local fork (2026-11-28): the scale of a Triple Battle run's three wild foe icons in the defeat box (the list's 0.75) */
+export const TRIPLE_ICON_SCALE = 0.75;
+/** Local fork (2026-11-28): the distance between those three icons (35 for two; 28 keeps the third inside the window) */
+export const TRIPLE_ICON_SPACING = 28;
 
 /**
  * RunInfoUiMode indicates possible overlays of RunInfoUiHandler.
@@ -212,6 +219,18 @@ export class RunInfoUiHandler extends UiHandler {
     const runNameX = headerText.width / 6 + headerText.x + 4;
     runName.setPositionRelative(headerBg, runNameX, 4);
     this.runContainer.add(runName);
+    // Local fork (2026-11-22): a run the Session Editor saved says so after its name (session-editor-flags.ts)
+    if (isSessionEditedBySessionEditor(this.runInfo)) {
+      const editedLabel = addTextObject(
+        0,
+        0,
+        i18next.t("saveSlotSelectUiHandler:sessionEditorEdited"),
+        TextStyle.SUMMARY_RED,
+      );
+      editedLabel.setOrigin(0, 0);
+      editedLabel.setPositionRelative(headerBg, runNameX + runName.displayWidth + 6, 4);
+      this.runContainer.add(editedLabel);
+    }
   }
 
   /**
@@ -293,6 +312,13 @@ export class RunInfoUiHandler extends UiHandler {
             //Wild - Doubles
             this.parseWildDoubleDefeat(enemyContainer);
             break;
+          default:
+            // Local fork (2026-11-28), stage E review fix: a Triple Battle challenge run's wild foes (three; a boss
+            // wave's boss and two others); other runs show nothing for three or more, as before
+            if (this.isTripleBattleRun()) {
+              this.parseWildDoubleDefeat(enemyContainer);
+            }
+            break;
         }
       } else if (
         this.runInfo.battleType === BattleType.TRAINER
@@ -317,7 +343,8 @@ export class RunInfoUiHandler extends UiHandler {
     if (this.runInfo.battleType === BattleType.WILD) {
       if (this.runInfo.enemyParty.length === 1) {
         this.parseWildSingleDefeat(enemyContainer);
-      } else if (this.runInfo.enemyParty.length === 2) {
+      } else if (this.runInfo.enemyParty.length === 2 || this.isTripleBattleRun()) {
+        // Local fork (2026-11-28): and a Triple Battle challenge run's three wild foes (parseWildDoubleDefeat)
         this.parseWildDoubleDefeat(enemyContainer);
       }
     } else if (this.runInfo.battleType === BattleType.TRAINER) {
@@ -438,7 +465,11 @@ export class RunInfoUiHandler extends UiHandler {
    * @param enemyContainer - container holding enemy visuals and level information
    */
   private parseWildDoubleDefeat(enemyContainer: Phaser.GameObjects.Container) {
-    this.runInfo.enemyParty.forEach((enemyData, e) => {
+    // Local fork (2026-11-28), stage E review fix: three foes (a Triple Battle challenge run) are drawn at 3/4 size,
+    // 28 px apart (as the run history list draws its icons), so the third one stays inside the window; one or two
+    // as before
+    const compact = this.runInfo.enemyParty.length >= 3;
+    this.runInfo.enemyParty.slice(0, compact ? 3 : undefined).forEach((enemyData, e) => {
       const enemyIconContainer = globalScene.add.container(0, 0);
       const bossStatus = enemyData.boss;
       enemyData.boss = false;
@@ -446,22 +477,34 @@ export class RunInfoUiHandler extends UiHandler {
       const enemy = enemyData.toPokemon();
       const enemyIcon = globalScene.addPokemonIcon(enemy, 0, 0, 0, 0);
       const enemyLevel = addTextObject(
-        36,
-        26,
+        compact ? 32 : 36,
+        compact ? 20 : 26,
         `${i18next.t("saveSlotSelectUiHandler:lv")}${formatLargeNumber(enemy.level, 1000)}`,
         bossStatus ? TextStyle.PARTY_RED : TextStyle.PARTY,
-        { fontSize: "44px", color: "#f8f8f8" },
+        { fontSize: compact ? "54px" : "44px", color: "#f8f8f8" },
       );
       enemyLevel.setShadow(0, 0, undefined);
       enemyLevel.setStroke("#424242", 14);
       enemyLevel.setOrigin(1, 0);
       enemyIconContainer.add(enemyIcon);
       enemyIconContainer.add(enemyLevel);
-      enemyIconContainer.setPosition(e * 35, 0);
+      if (compact) {
+        enemyIconContainer.setScale(TRIPLE_ICON_SCALE).setPosition(e * TRIPLE_ICON_SPACING, 4);
+      } else {
+        enemyIconContainer.setPosition(e * 35, 0);
+      }
       enemyContainer.add(enemyIconContainer);
       enemy.destroy();
     });
-    enemyContainer.setPosition(8, 14);
+    enemyContainer.setPosition(compact ? 6 : 8, 14);
+  }
+
+  /**
+   * Local fork (2026-11-28): whether this run is a Triple Battle challenge run (its saved challenges ask for three
+   * field slots), whose wild waves bring three foes
+   */
+  private isTripleBattleRun(): boolean {
+    return challengeFieldSizeOf(this.runInfo.challenges ?? []) >= 3;
   }
 
   /**

@@ -1,6 +1,7 @@
 import { GameMode } from "#app/game-mode";
 import { globalScene } from "#app/global-scene";
 import { isBeta, isDev } from "#constants/app-constants";
+import { isSessionEditedBySessionEditor } from "#data/session-editor-flags"; // Local fork (2026-11-22)
 import { Button } from "#enums/buttons";
 import { GameModes } from "#enums/game-modes";
 import { TextStyle } from "#enums/text-style";
@@ -561,6 +562,20 @@ class SessionSlot extends Phaser.GameObjects.Container {
       await globalScene.gameData.renameSession(this.slotId, fallbackName);
       const nameLabel = addTextObject(8, 5, fallbackName, TextStyle.WINDOW);
       this.add(nameLabel);
+    }
+
+    // Local fork (2026-11-22): a run the Session Editor saved says so, top right (session-editor-flags.ts; the user:
+    // "세이브 에디터를 거친 세이브는 표시가 남아서")
+    if (isSessionEditedBySessionEditor(data)) {
+      const editedLabel = addTextObject(
+        290,
+        5,
+        i18next.t("saveSlotSelectUiHandler:sessionEditorEdited"),
+        TextStyle.SUMMARY_RED,
+        { fontSize: "64px" },
+      );
+      editedLabel.setOrigin(1, 0);
+      this.add(editedLabel);
     }
 
     const gameModeLabel = addTextObject(

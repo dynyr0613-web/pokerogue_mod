@@ -214,7 +214,7 @@ import type { ObjectValues } from "#types/type-helpers";
 import type { PokemonMoveSelectFilter, PokemonSelectFilter } from "#ui/party-ui-handler";
 import { PartyUiHandler } from "#ui/party-ui-handler";
 import { getModifierTierTextTint } from "#ui/text";
-import { applyChallenges } from "#utils/challenge-utils";
+import { applyChallenges, isRewardRefusedByFieldSizeChallenge } from "#utils/challenge-utils";
 import { BooleanHolder, formatMoney, NumberHolder, randSeedInt, randSeedItem } from "#utils/common";
 import { getEnumKeys, getEnumValues } from "#utils/enums";
 import { getPokemonTypeLocaleKey } from "#utils/i18n";
@@ -3512,7 +3512,13 @@ export function getPlayerModifierTypeOptions(
       customModifierSettings?.guaranteedModifierTypeOptions
       && customModifierSettings.guaranteedModifierTypeOptions.length > 0
     ) {
-      options.push(...customModifierSettings.guaranteedModifierTypeOptions!);
+      // Local fork (2026-11-26): a fixed reward the Double / Triple Battle challenge refuses (a Lure) becomes another
+      // reward of its tier (replaceRefusedGuaranteedOption); without the challenge, exactly as before
+      options.push(
+        ...customModifierSettings.guaranteedModifierTypeOptions!.map(option =>
+          replaceRefusedGuaranteedOption(option, options, retryCount, party),
+        ),
+      );
     }
 
     // Guaranteed mod functions second
@@ -3532,7 +3538,8 @@ export function getPlayerModifierTypeOptions(
         const modType =
           guaranteedMod instanceof ModifierTypeGenerator ? guaranteedMod.generateType(party) : guaranteedMod;
         if (modType) {
-          const option = new ModifierTypeOption(modType, 0);
+          // Local fork (2026-11-26): see replaceRefusedGuaranteedOption
+          const option = replaceRefusedGuaranteedOption(new ModifierTypeOption(modType, 0), options, retryCount, party);
           options.push(option);
           // Local fork: the next mint of the same list (Weird Dream gives four) must pick another nature
           recordOfferedMint(option);
@@ -3569,6 +3576,28 @@ export function getPlayerModifierTypeOptions(
   }
 
   return options;
+}
+
+/**
+ * Local fork (2026-11-26): a Mystery Encounter's fixed reward that the run's Double / Triple Battle challenge refuses
+ * (the Lures: 벌레타입 마니아 gives 실버코롱 and 골드코롱, which do nothing when every battle is double) is replaced by
+ * another reward of the same tier, drawn like a wave reward of that tier (no luck upgrade); every other fixed reward,
+ * and every one without the challenge, stays as it is (no draw)
+ * @param option - The fixed reward
+ * @param existingOptions - The options already on the screen, for the duplicate re-roll
+ * @param retryCount - How many duplicate re-rolls the screen allows
+ * @param party - The player's party
+ */
+function replaceRefusedGuaranteedOption(
+  option: ModifierTypeOption,
+  existingOptions: ModifierTypeOption[],
+  retryCount: number,
+  party: PlayerPokemon[],
+): ModifierTypeOption {
+  if (!isRewardRefusedByFieldSizeChallenge(option)) {
+    return option;
+  }
+  return getModifierTypeOptionWithRetry(existingOptions, retryCount, party, option.type.tier, false);
 }
 
 /** Local fork (2026-11-06): adds the nature of a mint option to `BattleScene.forkOfferedMintNatures` */
@@ -3629,6 +3658,10 @@ function getModifierTypeOptionWithRetry(
       allowLuckUpgrades,
       candidate?.vouchersSettled ?? false,
     );
+    // Local fork (2026-11-26): each candidate is judged on its own, so a challenge that only refuses items (the Double /
+    // Triple Battle challenges drop the Lures; Hardcore the revives) does not leave a refusal standing for the next
+    // one; with no challenge, or Hardcore alone, the result is exactly as before
+    candidateValidity.value = true;
     applyChallenges(ChallengeType.WAVE_REWARD, candidate, candidateValidity);
   }
   // Local fork: a later slot of the same screen must not show this mint's nature again

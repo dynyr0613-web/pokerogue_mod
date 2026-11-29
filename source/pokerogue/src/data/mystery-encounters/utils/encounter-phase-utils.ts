@@ -6,6 +6,7 @@ import { speciesDataRegistry } from "#app/global-species-data-registry";
 import { getPokemonNameWithAffix } from "#app/messages";
 import { BASE_HIDDEN_ABILITY_RATE, BASE_SHINY_CHANCE } from "#balance/rates";
 import { initMoveAnim, loadMoveAnimAssets } from "#data/battle-anims";
+import { decideMysteryEncounterFieldSize, fieldPositionFor } from "#data/battle-format"; // Local fork (2026-11-26)
 import { modifierTypes } from "#data/data-lists";
 import type { IEggOptions } from "#data/egg";
 import { Egg } from "#data/egg";
@@ -18,7 +19,6 @@ import type { AiType } from "#enums/ai-type";
 import { BattleType } from "#enums/battle-type";
 import type { BattlerTagType } from "#enums/battler-tag-type";
 import { ChallengeType } from "#enums/challenge-type";
-import { FieldPosition } from "#enums/field-position";
 import { ModifierPoolType } from "#enums/modifier-pool-type";
 import type { MoveId } from "#enums/move-id";
 import { MysteryEncounterMode } from "#enums/mystery-encounter-mode";
@@ -53,7 +53,7 @@ import type { RandomEncounterParams } from "#types/pokemon-common";
 import type { OptionSelectItem, OptionSelectModeConfig } from "#types/ui-types";
 import type { PartyOption, PokemonSelectFilter } from "#ui/party-ui-handler";
 import { coerceArray } from "#utils/array";
-import { applyChallenges } from "#utils/challenge-utils";
+import { applyChallenges, getChallengeFieldSize } from "#utils/challenge-utils";
 import { BooleanHolder, randSeedInt, randSeedItem } from "#utils/common";
 import i18next from "i18next";
 import Phaser from "phaser";
@@ -192,7 +192,15 @@ export async function initBattleWithEnemyConfig(partyConfig: EnemyPartyConfig): 
     enemyPokemon.leaveField(true, true, true);
   });
   battle.enemyParty = [];
-  battle.double = doubleBattle;
+  // Local fork (2026-11-26): under the Double / Triple Battle challenge the player's side has the challenge's field
+  // whatever the encounter asks for, and the enemies stay as many as the encounter makes (the user: "미스터리 인카운터:
+  // 내 쪽 필드는 2·3칸. 적 수는 인카운터가 정한 대로(적 1마리면 2대1·3대1)"); without it, exactly as before
+  battle.fieldSize = decideMysteryEncounterFieldSize(
+    getChallengeFieldSize(battle.waveIndex, BattleType.MYSTERY_ENCOUNTER),
+    doubleBattle,
+  );
+  /** Local fork (2026-11-26): how many of the enemies start on the field (`doubleBattle`'s count before) */
+  const enemyFieldSlots = battle.getBattlerCount();
 
   // ME levels are modified by an additive value that scales with wave index
   // Base scaling: Every 10 waves, modifier gets +1 level
@@ -262,7 +270,7 @@ export async function initBattleWithEnemyConfig(partyConfig: EnemyPartyConfig): 
     // like any enemy it uses our passive table 1 time in 8 (`Pokemon.usesCustomPassive`)
     enemyPokemon.customPassiveSpecies = [];
 
-    if (e < (doubleBattle ? 2 : 1)) {
+    if (e < enemyFieldSlots) {
       enemyPokemon.setX(-66 + enemyPokemon.getFieldPositionOffset()[0]);
       enemyPokemon.resetSummonData();
     }
@@ -434,10 +442,13 @@ export async function initBattleWithEnemyConfig(partyConfig: EnemyPartyConfig): 
 
   await Promise.all(loadEnemyAssets);
   battle.enemyParty.forEach((enemyPokemon_2, e_1) => {
-    if (e_1 < (doubleBattle ? 2 : 1)) {
+    if (e_1 < enemyFieldSlots) {
       enemyPokemon_2.setVisible(false);
-      if (battle.double) {
-        enemyPokemon_2.setFieldPosition(e_1 ? FieldPosition.RIGHT : FieldPosition.LEFT);
+      // Local fork (2026-11-26): a lone enemy of a challenge double stays in the middle (SummonPhase centres it too)
+      // Local fork (2026-11-27): the spots from the shared layout table (left / right in a double battle as before, the
+      // triple spots in a triple battle), as SummonPhase.summonWild places them
+      if (battle.double && battle.enemyParty.length > 1) {
+        enemyPokemon_2.setFieldPosition(fieldPositionFor(e_1, enemyFieldSlots, battle.enemyParty.length));
       }
       // Spawns at current visible field instead of on "next encounter" field (off screen to the left)
       enemyPokemon_2.x += 300;

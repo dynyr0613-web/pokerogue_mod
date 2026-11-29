@@ -169,4 +169,9 @@ export enum ChallengeType {
    * @see {@linkcode Challenge.applyPassiveAbilityModify}
    */
   PASSIVE_ABILITY_MODIFY,
+  /**
+   * Local fork (2026-11-26): challenges which ask for a bigger battle field (Double Battle / Triple Battle challenges)
+   * @see {@linkcode Challenge.applyBattleFieldSize}
+   */
+  BATTLE_FIELD_SIZE,
 }

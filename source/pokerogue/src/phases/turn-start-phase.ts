@@ -9,6 +9,7 @@ import type { Pokemon } from "#field/pokemon";
 import { BypassSpeedChanceModifier } from "#modifiers/modifier";
 import { PokemonMove } from "#moves/pokemon-move";
 import { FieldPhase } from "#phases/field-phase";
+import { fieldIndexOf } from "#utils/pokemon-utils";
 import { inSpeedOrder } from "#utils/speed-order-generator";
 
 export class TurnStartPhase extends FieldPhase {
@@ -117,7 +118,12 @@ export class TurnStartPhase extends FieldPhase {
         this.handleFightCommand(turnCommand, pokemon);
         break;
       case Command.BALL:
-        globalScene.phaseManager.unshiftNew("AttemptCapturePhase", turnCommand.targets![0] % 2, turnCommand.cursor!); //TODO: is the bang correct here?
+        // Local fork (2026-11-27): the target's field index from the shared helper (BattlerIndex was renumbered: ENEMY = 3)
+        globalScene.phaseManager.unshiftNew(
+          "AttemptCapturePhase",
+          fieldIndexOf(turnCommand.targets![0]),
+          turnCommand.cursor!,
+        ); //TODO: is the bang correct here?
         break;
       case Command.POKEMON:
         globalScene.phaseManager.unshiftNew(

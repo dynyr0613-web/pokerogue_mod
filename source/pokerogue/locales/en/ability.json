@@ -1534,5 +1534,9 @@
   "grit": {
     "name": "Grit",
     "description": "It’s so gritty that having a status condition boosts the Pokémon’s Sp. Atk stat by 50%."
+  },
+  "topGrade": {
+    "name": "Top Grade",
+    "description": "Boosts the Pokémon’s Sp. Atk stat every time the Pokémon enters a battle."
   }
 }

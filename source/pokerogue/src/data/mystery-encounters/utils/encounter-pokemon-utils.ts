@@ -1031,7 +1031,11 @@ export async function addPokemonDataToDexAndValidateAchievements(pokemon: Player
     globalScene.validateAchv(achvs.CATCH_MYTHICAL);
   }
 
-  globalScene.gameData.updateSpeciesDexIvs(pokemon.species.getRootSpeciesId(true), pokemon.ivs);
+  // Local fork (2026-11-22), review fix: one traded for a Pokémon the Session Editor made or changed (GTS) records no
+  // Pokédex IVs either; `setPokemonCaught` checks the mark itself (session-editor-flags.ts)
+  if (!pokemon.sessionEditorEdited) {
+    globalScene.gameData.updateSpeciesDexIvs(pokemon.species.getRootSpeciesId(true), pokemon.ivs);
+  }
   return globalScene.gameData.setPokemonCaught(pokemon, true, false, false);
 }
 

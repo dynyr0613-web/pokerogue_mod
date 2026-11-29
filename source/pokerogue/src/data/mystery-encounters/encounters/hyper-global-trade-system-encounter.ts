@@ -329,6 +329,9 @@ async function doHyperPokemonTrade(): Promise<void> {
     dataSource.nature,
     dataSource,
   );
+  // Local fork (2026-11-22), review fix: one traded for a Pokémon the Session Editor made or changed (whose stats chose
+  // the offers, and whose level, passive choice and items it takes) records nothing either (session-editor-flags.ts)
+  newPlayerPokemon.sessionEditorEdited = tradedPokemon.sessionEditorEdited;
   globalScene.getPlayerParty().push(newPlayerPokemon);
   await newPlayerPokemon.loadAssets();
 

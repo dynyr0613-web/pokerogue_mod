@@ -1,6 +1,7 @@
 import { globalScene } from "#app/global-scene";
 import { settings } from "#app/global-settings-manager";
 import { Phase } from "#app/phase";
+import { maskPlayerNames, unmaskPlayerNames } from "#utils/player-name-mask";
 
 export class MessagePhase extends Phase {
   public readonly phaseName = "MessagePhase";
@@ -35,25 +36,16 @@ export class MessagePhase extends Phase {
     super.start();
 
     if (this.text.indexOf("$") > -1) {
-      const pokename: string[] = [];
-      const repname = ["#POKEMON1", "#POKEMON2"];
-      for (let p = 0; p < globalScene.getPlayerField().length; p++) {
-        pokename.push(globalScene.getPlayerField()[p].getNameToRender());
-        this.text = this.text.split(pokename[p]).join(repname[p]);
-      }
+      // Local fork (2026-11-27): one placeholder per field slot (three in triples), see player-name-mask.ts
+      const pokename = globalScene.getPlayerField().map(p => p.getNameToRender());
+      this.text = maskPlayerNames(this.text, pokename);
       const pageIndex = this.text.indexOf("$");
       if (pageIndex === -1) {
-        for (let p = 0; p < globalScene.getPlayerField().length; p++) {
-          this.text = this.text.split(repname[p]).join(pokename[p]);
-        }
+        this.text = unmaskPlayerNames(this.text, pokename);
       } else {
-        let page0 = this.text.slice(0, pageIndex);
-        let page1 = this.text.slice(pageIndex + 1);
         // Pokemon names must be re-inserted _after_ the split, otherwise the index will be wrong
-        for (let p = 0; p < globalScene.getPlayerField().length; p++) {
-          page0 = page0.split(repname[p]).join(pokename[p]);
-          page1 = page1.split(repname[p]).join(pokename[p]);
-        }
+        const page0 = unmaskPlayerNames(this.text.slice(0, pageIndex), pokename);
+        const page1 = unmaskPlayerNames(this.text.slice(pageIndex + 1), pokename);
         globalScene.phaseManager.unshiftNew(
           "MessagePhase",
           page1,

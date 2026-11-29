@@ -154,7 +154,10 @@ export const TrainingSessionEncounter: MysteryEncounter = MysteryEncounterBuilde
 
           if (improvedCount > 0) {
             playerPokemon.calculateStats();
-            globalScene.gameData.updateSpeciesDexIvs(playerPokemon.species.getRootSpeciesId(true), playerPokemon.ivs);
+            // Local fork (2026-11-22): not for a Pokémon the Session Editor made or changed (session-editor-flags.ts)
+            if (!playerPokemon.sessionEditorEdited) {
+              globalScene.gameData.updateSpeciesDexIvs(playerPokemon.species.getRootSpeciesId(true), playerPokemon.ivs);
+            }
             globalScene.gameData.setPokemonCaught(playerPokemon, false);
           }
 
@@ -229,7 +232,10 @@ export const TrainingSessionEncounter: MysteryEncounter = MysteryEncounterBuilde
           queueEncounterMessage(`${namespace}:option.2.finished`);
           // Add the pokemon back to party with Nature change
           playerPokemon.setCustomNature(encounter.misc.chosenNature);
-          globalScene.gameData.unlockSpeciesNature(playerPokemon.species, encounter.misc.chosenNature);
+          // Local fork (2026-11-22): not for a Pokémon the Session Editor made or changed (session-editor-flags.ts)
+          if (!playerPokemon.sessionEditorEdited) {
+            globalScene.gameData.unlockSpeciesNature(playerPokemon.species, encounter.misc.chosenNature);
+          }
 
           // Add pokemon and modifiers back
           globalScene.getPlayerParty().push(playerPokemon);
@@ -326,8 +332,10 @@ export const TrainingSessionEncounter: MysteryEncounter = MysteryEncounterBuilde
 
             // Only update the fusion's dex data if the Pokemon is already caught in dex (ignore rentals)
             const rootFusionSpecies = playerPokemon.fusionSpecies?.getRootSpeciesId();
+            // Local fork (2026-11-22): nor a Pokémon the Session Editor made or changed (session-editor-flags.ts)
             if (
               rootFusionSpecies != null
+              && !playerPokemon.sessionEditorEdited
               && speciesDataRegistry.isStarter(rootFusionSpecies)
               && globalScene.gameData.dexData[rootFusionSpecies].caughtAttr
             ) {

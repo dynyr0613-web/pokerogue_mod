@@ -31,9 +31,11 @@ describe("Abilities - Healer", () => {
       .enemyMoveset(MoveId.SPLASH);
 
     // Mock healer to have a 100% chance of healing its ally
-    vi.spyOn(allAbilities[AbilityId.HEALER].getAttrs("PostTurnResetStatusAbAttr")[0], "getCondition").mockReturnValue(
-      (pokemon: Pokemon) => pokemon.getAlly() != null,
-    );
+    // Local fork (2026-11-27): the 1 in 2 roll moved from the condition into the attribute (one roll per ally, for
+    // triple battles), so both are mocked
+    const healerAttr = allAbilities[AbilityId.HEALER].getAttrs("PostTurnResetStatusAbAttr")[0];
+    vi.spyOn(healerAttr, "getCondition").mockReturnValue((pokemon: Pokemon) => pokemon.getAlly() != null);
+    vi.spyOn(healerAttr, "rollAllyChance").mockReturnValue(true);
   });
 
   it("should not queue a message phase for healing if the ally has fainted", async () => {

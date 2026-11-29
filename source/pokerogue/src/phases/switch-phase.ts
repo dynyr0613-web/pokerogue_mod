@@ -101,7 +101,9 @@ export class SwitchPhase extends BattlePhase {
       return super.end();
     }
 
-    // Override field index to 0 in case of double battle where 2/3 remaining legal party members fainted at once
+    // Override field index to 0 in case of double battle where 2/3 remaining legal party members fainted at once.
+    // Local fork (2026-11-27): a triple battle too: the last legal Pokémon comes into slot 0 (and stands in the centre,
+    // SummonPhase / fieldPositionFor), whichever of the three slots asked first
     const fieldIndex =
       globalScene.currentBattle.getBattlerCount() === 1 || globalScene.getPokemonAllowedInBattle().length > 1
         ? this.fieldIndex

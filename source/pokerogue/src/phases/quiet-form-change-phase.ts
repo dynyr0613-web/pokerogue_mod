@@ -121,7 +121,9 @@ export class QuietFormChangePhase extends BattlePhase {
     pokemonTintSprite // formatting
       .setAlpha(0)
       .setTint(0xffffff)
-      .setTintMode(Phaser.TintModes.FILL);
+      .setTintMode(Phaser.TintModes.FILL)
+      // Local fork (2026-11-27 night): times the side's drawn size (P5's 0.75; 1, the size it had, everywhere else)
+      .setScale(this.pokemon.getFieldDisplayScale());
     pokemonFormTintSprite // formatting
       .setVisible(false)
       .setTint(0xffffff)
@@ -139,6 +141,12 @@ export class QuietFormChangePhase extends BattlePhase {
     this.pokemon.setVisible(false);
     await this.doChangeForm();
 
+    // Local fork (2026-11-28): the new form's silhouette grows where the Pokémon stands now: a triple battle's giant
+    // layout (P5 / D3) moves it while it changes form; everywhere else this is the place it already had
+    pokemonFormTintSprite.setPosition(
+      this.pokemon.x + this.pokemon.getSprite().x,
+      this.pokemon.y + this.pokemon.getSprite().y,
+    );
     pokemonFormTintSprite.setScale(0.01);
     const spriteKey = this.pokemon.getBattleSpriteKey();
     // TODO: Why do we play and then immediately stop the form tint sprite?
@@ -157,7 +165,7 @@ export class QuietFormChangePhase extends BattlePhase {
     await playTween({
       targets: pokemonFormTintSprite,
       delay: 250,
-      scale: this.pokemon.getSpriteScale(),
+      scale: this.pokemon.getFieldSpriteScale(), // Local fork (2026-11-27 night): P5's 0.75 included
       ease: "Cubic.easeInOut",
       duration: 500,
     });

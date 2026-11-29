@@ -721,5 +721,11 @@ export enum AbilityId {
   ARCHMAGE,
   WICKED_SCHEME,
   GRIT,
+  // Local fork (2026-11-26): Mega Tatsugiri's ability, revealed for Pokémon Champions Regulation M-D (announced
+  // 2026-11-24/25; the user: "이번에 포켓로그에 새로 미공개 메진 특성 공개됐다는거 적용해주세요"). Japanese name 「とくじょう」;
+  // "Top Grade" / "특상" are placeholders until the official English and Korean names appear. A mainline ability, but
+  // appended here (not in upstream's ABILITY_314 / ABILITY_317 slots, whose real ids are unknown) so saves keep every
+  // number; registered by `initAbilities` from custom-abilities-1126-mega.ts
+  TOP_GRADE,
   // #endregion Custom abilities
 }

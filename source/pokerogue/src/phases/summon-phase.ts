@@ -3,13 +3,14 @@ import { audioManager } from "#app/global-audio-manager";
 import { globalScene } from "#app/global-scene";
 import { settings } from "#app/global-settings-manager";
 import { getPokemonNameWithAffix } from "#app/messages";
+import { fieldPositionFor, trainerSlotOfField } from "#data/battle-format"; // Local fork (2026-11-27)
 import { SpeciesFormChangeActiveTrigger } from "#data/form-change-triggers";
 import { getPokeballAtlasKey, getPokeballTintColor } from "#data/pokeball";
 import { getTitledName } from "#data/pokemon-marks";
 import { BattleType } from "#enums/battle-type";
-import { FieldPosition } from "#enums/field-position";
 import { MysteryEncounterMode } from "#enums/mystery-encounter-mode";
-import { TrainerSlot } from "#enums/trainer-slot";
+// Local fork (2026-11-27; 11-28: pickLayoutForFoeSummon)
+import { isTripleBattleField, pickLayoutForFoeSummon, sortFieldDepth } from "#field/battle-slot-layout";
 import type { Pokemon } from "#field/pokemon";
 import { PartyMemberPokemonPhase } from "#phases/party-member-pokemon-phase";
 import i18next from "i18next";
@@ -51,7 +52,13 @@ export class SummonPhase extends PartyMemberPokemonPhase {
       const party = this.getParty();
 
       // Find the first non-fainted Pokemon index above the current one
-      const legalIndex = party.findIndex((p, i) => i > this.partyMemberIndex && p.isAllowedInBattle());
+      // Local fork (2026-11-27), review fix: in a triple battle (the Triple Battle challenge) one that is not on the
+      // field too: a survivor in a later field slot (slot 2 while slot 1 is empty) must not be pulled into this slot and
+      // sent out again. Single and double battles as before
+      const tripleBattle = globalScene.currentBattle.getBattlerCount() >= 3;
+      const legalIndex = party.findIndex(
+        (p, i) => i > this.partyMemberIndex && p.isAllowedInBattle() && (!tripleBattle || !p.isOnField()),
+      );
       if (legalIndex === -1) {
         console.error("Party Details:\n", party);
         console.error("All available Pokemon were fainted or illegal!");
@@ -100,9 +107,8 @@ export class SummonPhase extends PartyMemberPokemonPhase {
       globalScene.currentBattle.battleType === BattleType.TRAINER
       || globalScene.currentBattle.mysteryEncounter?.encounterMode === MysteryEncounterMode.TRAINER_BATTLE
     ) {
-      const trainerName = globalScene.currentBattle.trainer?.getName(
-        this.fieldIndex % 2 ? TrainerSlot.TRAINER_PARTNER : TrainerSlot.TRAINER,
-      );
+      // Local fork (2026-11-27): the slot's trainer, trainer / partner / trainer in a triple battle (trainerSlotOfField)
+      const trainerName = globalScene.currentBattle.trainer?.getName(trainerSlotOfField(this.fieldIndex));
       const pokemonName = this.getPokemon().getNameToRender();
       const message = i18next.t("battle:trainerSendOut", {
         trainerName,
@@ -133,13 +139,18 @@ export class SummonPhase extends PartyMemberPokemonPhase {
     pokeball.setOrigin(0.5, 0.625);
     globalScene.field.add(pokeball);
 
-    if (this.fieldIndex === 1) {
-      pokemon.setFieldPosition(FieldPosition.RIGHT, 0);
-    } else {
-      const availablePartyMembers = this.getParty().filter(p => p.isAllowedInBattle()).length;
-      pokemon.setFieldPosition(
-        !globalScene.currentBattle.double || availablePartyMembers === 1 ? FieldPosition.CENTER : FieldPosition.LEFT,
-      );
+    // Local fork (2026-11-27): the shared layout table (fieldPositionFor): the same spots as before in single and double
+    // battles, the triple spots in a triple battle
+    const availablePartyMembers = this.getParty().filter(p => p.isAllowedInBattle()).length;
+    pokemon.setFieldPosition(
+      fieldPositionFor(this.fieldIndex, globalScene.currentBattle.getBattlerCount(), availablePartyMembers),
+    );
+    // Local fork (2026-11-28), review fix: a triple battle's foe picks the layout as the ball is thrown, so a zoom into
+    // or out of D3 is done before it comes out (the ball flies 650 ms, a zoom takes up to 480): the zoom running while it
+    // grew drew a trainer's first foe 0.5x -> 0.96x -> 0.6x. The ball flies to its spot in that layout. Nothing for the
+    // player's side, single and double battles.
+    if (!this.player) {
+      pickLayoutForFoeSummon(pokemon);
     }
 
     const fpOffset = pokemon.getFieldPositionOffset();
@@ -169,9 +180,14 @@ export class SummonPhase extends PartyMemberPokemonPhase {
             pokeball.destroy();
             globalScene.add.existing(pokemon);
             globalScene.field.add(pokemon);
+            // Local fork (2026-11-27), stage C: a triple battle sorts the whole field (enemies below players, slot 2 on
+            // top within a side); single and double battles keep the one moveBelow
+            if (isTripleBattleField()) {
+              sortFieldDepth();
+            }
             if (!this.player) {
               const playerPokemon = globalScene.getPlayerPokemon() as Pokemon;
-              if (playerPokemon?.isOnField()) {
+              if (playerPokemon?.isOnField() && !isTripleBattleField()) {
                 globalScene.field.moveBelow(pokemon, playerPokemon);
               }
               globalScene.currentBattle.seenEnemyPartyMemberIds.add(pokemon.id);
@@ -183,7 +199,9 @@ export class SummonPhase extends PartyMemberPokemonPhase {
             pokemon.playAnim();
             pokemon.setVisible(true);
             pokemon.getSprite().setVisible(true);
-            pokemon.setScale(0.5);
+            // Local fork (2026-11-27 night): times the side's drawn size (P5's 0.75 for the player's side of a triple
+            // battle with only player giants; 1 everywhere else, so 0.5 and the sprite scale as before)
+            pokemon.setScale(0.5 * pokemon.getFieldDisplayScale());
             pokemon.tint(getPokeballTintColor(pokemon.getPokeball(true)));
             pokemon.untint(250, "Sine.easeIn");
             globalScene.updateFieldScale();
@@ -191,7 +209,7 @@ export class SummonPhase extends PartyMemberPokemonPhase {
               targets: pokemon,
               duration: 250,
               ease: "Sine.easeIn",
-              scale: pokemon.getSpriteScale(),
+              scale: pokemon.getFieldSpriteScale(),
               onComplete: () => {
                 pokemon.cry(pokemon.getHpRatio() > 0.25 ? undefined : { rate: 0.85 });
                 pokemon.getSprite().clearTint();
@@ -217,20 +235,21 @@ export class SummonPhase extends PartyMemberPokemonPhase {
   summonWild(): void {
     const pokemon = this.getPokemon();
 
-    if (this.fieldIndex === 1) {
-      pokemon.setFieldPosition(FieldPosition.RIGHT, 0);
-    } else {
-      const availablePartyMembers = this.getParty().filter(p => !p.isFainted()).length;
-      pokemon.setFieldPosition(
-        !globalScene.currentBattle.double || availablePartyMembers === 1 ? FieldPosition.CENTER : FieldPosition.LEFT,
-      );
-    }
+    // Local fork (2026-11-27): the shared layout table, as in `summon`
+    const availablePartyMembers = this.getParty().filter(p => !p.isFainted()).length;
+    pokemon.setFieldPosition(
+      fieldPositionFor(this.fieldIndex, globalScene.currentBattle.getBattlerCount(), availablePartyMembers),
+    );
 
     globalScene.add.existing(pokemon);
     globalScene.field.add(pokemon);
+    // Local fork (2026-11-27), stage C: the triple battle's field order, as in `summon`
+    if (isTripleBattleField()) {
+      sortFieldDepth();
+    }
     if (!this.player) {
       const playerPokemon = globalScene.getPlayerPokemon() as Pokemon;
-      if (playerPokemon?.isOnField()) {
+      if (playerPokemon?.isOnField() && !isTripleBattleField()) {
         globalScene.field.moveBelow(pokemon, playerPokemon);
       }
       globalScene.currentBattle.seenEnemyPartyMemberIds.add(pokemon.id);
@@ -241,7 +260,7 @@ export class SummonPhase extends PartyMemberPokemonPhase {
     pokemon.playAnim();
     pokemon.setVisible(true);
     pokemon.getSprite().setVisible(true);
-    pokemon.setScale(0.75);
+    pokemon.setScale(0.75 * pokemon.getFieldDisplayScale()); // Local fork (2026-11-27 night): as in `summon`
     pokemon.tint(getPokeballTintColor(pokemon.pokeball));
     pokemon.untint(250, "Sine.easeIn");
     globalScene.updateFieldScale();
@@ -257,7 +276,7 @@ export class SummonPhase extends PartyMemberPokemonPhase {
       alpha: 1,
       duration: 1000,
       ease: "Sine.easeIn",
-      scale: pokemon.getSpriteScale(),
+      scale: pokemon.getFieldSpriteScale(),
       onComplete: () => {
         pokemon.cry(pokemon.getHpRatio() > 0.25 ? undefined : { rate: 0.85 });
         pokemon.getSprite().clearTint();
@@ -271,7 +290,10 @@ export class SummonPhase extends PartyMemberPokemonPhase {
   onEnd(): void {
     // Ensures that the second player Pokémon is always on top, even after
     // a new Pokémon is sent out in the first slot.
-    if (this.player) {
+    // Local fork (2026-11-27), stage C: in a triple battle the whole field is sorted again instead (slot 2 on top)
+    if (isTripleBattleField()) {
+      sortFieldDepth();
+    } else if (this.player) {
       const playerPokemonOnField = globalScene.getPlayerParty().filter(pkmn => pkmn.isOnField());
       if (playerPokemonOnField.length === 2) {
         globalScene.field.bringToTop(playerPokemonOnField[1]);

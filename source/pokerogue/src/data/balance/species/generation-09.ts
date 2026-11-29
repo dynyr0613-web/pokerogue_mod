@@ -6222,9 +6222,11 @@ export function initGenerationNine(): SpeciesDataMapConfig {
           type2: PokemonType.WATER,
           height: 0.6,
           weight: 24,
-          ability1: AbilityId.STORM_DRAIN,
+          // Local fork (2026-11-26): Top Grade (특상, placeholder names), revealed for Pokémon Champions Regulation M-D
+          // (the user: "이번에 포켓로그에 새로 미공개 메진 특성 공개됐다는거 적용해주세요"); was upstream's placeholder STORM_DRAIN
+          ability1: AbilityId.TOP_GRADE,
           ability2: AbilityId.NONE,
-          abilityHidden: AbilityId.STORM_DRAIN,
+          abilityHidden: AbilityId.TOP_GRADE,
           baseTotal: 575,
           baseHp: 68,
           baseAtk: 65,
@@ -6243,9 +6245,11 @@ export function initGenerationNine(): SpeciesDataMapConfig {
           type2: PokemonType.WATER,
           height: 0.6,
           weight: 24,
-          ability1: AbilityId.STORM_DRAIN,
+          // Local fork (2026-11-26): Top Grade (특상, placeholder names), revealed for Pokémon Champions Regulation M-D
+          // (the user: "이번에 포켓로그에 새로 미공개 메진 특성 공개됐다는거 적용해주세요"); was upstream's placeholder STORM_DRAIN
+          ability1: AbilityId.TOP_GRADE,
           ability2: AbilityId.NONE,
-          abilityHidden: AbilityId.STORM_DRAIN,
+          abilityHidden: AbilityId.TOP_GRADE,
           baseTotal: 575,
           baseHp: 68,
           baseAtk: 65,
@@ -6264,9 +6268,11 @@ export function initGenerationNine(): SpeciesDataMapConfig {
           type2: PokemonType.WATER,
           height: 0.6,
           weight: 24,
-          ability1: AbilityId.STORM_DRAIN,
+          // Local fork (2026-11-26): Top Grade (특상, placeholder names), revealed for Pokémon Champions Regulation M-D
+          // (the user: "이번에 포켓로그에 새로 미공개 메진 특성 공개됐다는거 적용해주세요"); was upstream's placeholder STORM_DRAIN
+          ability1: AbilityId.TOP_GRADE,
           ability2: AbilityId.NONE,
-          abilityHidden: AbilityId.STORM_DRAIN,
+          abilityHidden: AbilityId.TOP_GRADE,
           baseTotal: 575,
           baseHp: 68,
           baseAtk: 65,

@@ -598,12 +598,21 @@ export class Arena {
    * @param luckValue - (Default `0`) The player's luck value, used to decrease the RNG ceiling of higher rarities
    *   (and thus make them more likely)
    * @param isBoss - (Optional) Whether the Pokemon is a boss
+   * @param normalPool - Local fork (2026-11-26): draw from the normal (non-boss) pool even on a boss wave, for the normal
+   *   wild Pokémon beside a challenge boss wave's boss (encounter-phase.ts); `false` (the default) as before
    * @returns A Pokemon species.
    */
   // TODO: Remove the `attempt` parameter
   // TODO: The only place that doesn't pass an explicit `luckValue` parameter is Illusion's enemy overrides;
   // remove parameter & replace with `globalScene.getLuckValue` in a future refactor
-  public randomSpecies(waveIndex: number, level: number, attempt = 0, luckValue = 0, isBoss?: boolean): PokemonSpecies {
+  public randomSpecies(
+    waveIndex: number,
+    level: number,
+    attempt = 0,
+    luckValue = 0,
+    isBoss?: boolean,
+    normalPool = false,
+  ): PokemonSpecies {
     const overrideSpecies = globalScene.gameMode.getOverrideSpecies(waveIndex);
     if (overrideSpecies) {
       return overrideSpecies;
@@ -611,7 +620,8 @@ export class Arena {
 
     // Boss pool is 0-63, non Boss pool is 0-512
     const isBossSpecies =
-      globalScene.getEncounterBossSegments(waveIndex, level) > 0
+      !normalPool
+      && globalScene.getEncounterBossSegments(waveIndex, level) > 0
       && this.pokemonPool[BiomePoolTier.BOSS].length > 0
       && (this.biomeId !== BiomeId.END
         || globalScene.gameMode.isClassic
@@ -651,7 +661,7 @@ export class Arena {
     // Attempt to retry 10 times if generated a LegendLike with an incompatible level
     if (regen && attempt < 10) {
       console.log("Incompatible level: regenerating...");
-      return this.randomSpecies(waveIndex, level, ++attempt, luckValue, isBoss);
+      return this.randomSpecies(waveIndex, level, ++attempt, luckValue, isBoss, normalPool);
     }
 
     // TODO: Clarify what the `isBoss` parameter does

@@ -420,8 +420,8 @@ const SEMI_INVULNERABLE_TAGS: readonly BattlerTagType[] = Object.freeze([
  * - Magic Coat / Magic Bounce: Leech Seed would bounce back to the Grass-type holder, which is immune.
  */
 function isLeechSeedBlocked(holder: Pokemon, target: Pokemon): boolean {
-  const commanded = target.getAlly()?.getTag(BattlerTagType.COMMANDED);
-  if (globalScene.currentBattle.double && commanded?.getSourcePokemon() === target) {
+  // Local fork (2026-11-27): a Dondozo in any ally slot (`Pokemon.isCommanding`)
+  if (globalScene.currentBattle.double && target.isCommanding()) {
     return true;
   }
   const noGuard = holder.hasAbilityWithAttr("AlwaysHitAbAttr") || target.hasAbilityWithAttr("AlwaysHitAbAttr");

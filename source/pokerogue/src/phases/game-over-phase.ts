@@ -9,6 +9,7 @@ import { modifierTypes } from "#data/data-lists";
 import { getCharVariantFromDialogue } from "#data/dialogue";
 import { awardPartyRibbon } from "#data/pokemon-marks";
 import type { PokemonSpecies } from "#data/pokemon-species";
+import { runLeavesClearRecords } from "#data/session-editor-flags"; // Local fork (2026-11-22)
 import { BattleType } from "#enums/battle-type";
 import { ChallengeType } from "#enums/challenge-type";
 import { PlayerGender } from "#enums/player-gender";
@@ -22,6 +23,7 @@ import { BattlePhase } from "#phases/battle-phase";
 import type { EndCardPhase } from "#phases/end-card-phase";
 import { achvs, ChallengeAchv } from "#system/achv";
 import { ArenaData } from "#system/arena-data";
+import { BATTLER_INDEX_LAYOUT } from "#system/battler-index-layout"; // Local fork (2026-11-27)
 import { ChallengeData } from "#system/challenge-data";
 import { ModifierData as PersistentModifierData } from "#system/modifier-data";
 import { PokemonData } from "#system/pokemon-data";
@@ -33,6 +35,7 @@ import type { SessionSaveData } from "#types/save-data";
 import type { ConfirmModeConfig } from "#types/ui-types";
 import { applyChallenges, getRibbonsToAward } from "#utils/challenge-utils";
 import { fixedInt, isLocalServerConnected } from "#utils/common";
+import { queueLoadedPlayerSummons, queuePlayerCheckSwitches } from "#utils/field-summon-utils"; // Local fork (2026-11-27)
 import { ValueHolder } from "#utils/value-holder";
 import i18next from "i18next";
 
@@ -78,7 +81,11 @@ export class GameOverPhase extends BattlePhase {
     if (this.isVictory && globalScene.gameMode.isEndless) {
       // Local fork (2026-11-17): the party that clears Endless gets the Endless Master Ribbon (the user: "배틀타워는
       // 엔드리스 클리어 증표처럼 하고 이름을 바꿔보죠")
-      awardPartyRibbon(PokemonMark.ENDLESS_MASTER_RIBBON);
+      // Local fork (2026-11-22), review fix: not in a run the Session Editor saved, like the Classic clear's ribbons
+      // (a clear record: session-editor-flags.ts)
+      if (runLeavesClearRecords()) {
+        awardPartyRibbon(PokemonMark.ENDLESS_MASTER_RIBBON);
+      }
       const genderIndex = settings.general.playerGender;
       const genderStr = PlayerGender[genderIndex].toLowerCase();
       globalScene.ui.showDialogue(
@@ -109,20 +116,13 @@ export class GameOverPhase extends BattlePhase {
           .then(() => {
             globalScene.phaseManager.pushNew("EncounterPhase", true);
 
-            const availablePartyMembers = globalScene.getPokemonAllowedInBattle().length;
-
-            globalScene.phaseManager.pushNew("SummonPhase", 0, true, true);
-            if (globalScene.currentBattle.double && availablePartyMembers > 1) {
-              globalScene.phaseManager.pushNew("SummonPhase", 1, true, true);
-            }
+            // Local fork (2026-11-27): every field slot (three in a triple battle), field-summon-utils.ts
+            queueLoadedPlayerSummons();
             if (
               globalScene.currentBattle.waveIndex > 1
               && globalScene.currentBattle.battleType !== BattleType.TRAINER
             ) {
-              globalScene.phaseManager.pushNew("CheckSwitchPhase", 0, globalScene.currentBattle.double);
-              if (globalScene.currentBattle.double && availablePartyMembers > 1) {
-                globalScene.phaseManager.pushNew("CheckSwitchPhase", 1, globalScene.currentBattle.double);
-              }
+              queuePlayerCheckSwitches("retry");
             }
 
             globalScene.ui.fadeIn(1250);
@@ -162,20 +162,28 @@ export class GameOverPhase extends BattlePhase {
       globalScene.disableMenu = true;
       globalScene.time.delayedCall(1000, () => {
         let firstClear = false;
+        // Local fork (2026-11-22): a run the Session Editor saved leaves no clear records (session-editor-flags.ts; the
+        // user chose "클리어 기록·해금"): no win counted, no Classic win per species (its first-win vouchers) and no
+        // ribbons. Its achievements are already blocked; the clear's voucher below still comes.
+        const leavesRecords = runLeavesClearRecords();
         if (this.isVictory) {
           if (globalScene.gameMode.isClassic) {
             firstClear = globalScene.validateAchv(achvs.CLASSIC_VICTORY);
             globalScene.validateAchv(achvs.UNEVOLVED_CLASSIC_VICTORY);
-            globalScene.gameData.gameStats.sessionsWon++;
-            for (const pokemon of globalScene.getPlayerParty()) {
-              this.awardFirstClassicCompletion(pokemon);
-              if (pokemon.species.getRootSpeciesId() !== pokemon.species.getRootSpeciesId(true)) {
-                this.awardFirstClassicCompletion(pokemon, true);
+            if (leavesRecords) {
+              globalScene.gameData.gameStats.sessionsWon++;
+              for (const pokemon of globalScene.getPlayerParty()) {
+                this.awardFirstClassicCompletion(pokemon);
+                if (pokemon.species.getRootSpeciesId() !== pokemon.species.getRootSpeciesId(true)) {
+                  this.awardFirstClassicCompletion(pokemon, true);
+                }
               }
+              this.awardRibbons();
             }
-            this.awardRibbons();
           } else if (globalScene.gameMode.isDaily && newClear) {
-            globalScene.gameData.gameStats.dailyRunSessionsWon++;
+            if (leavesRecords) {
+              globalScene.gameData.gameStats.dailyRunSessionsWon++;
+            }
             globalScene.validateAchv(achvs.DAILY_VICTORY);
           }
         }
@@ -283,6 +291,12 @@ export class GameOverPhase extends BattlePhase {
   }
 
   handleUnlocks(): void {
+    // Local fork (2026-11-22): nothing unlocks at the end of a run the Session Editor saved: not Endless and the other
+    // modes, nor the fork's content that opens with them (fork-unlock.ts), Mini Black Hole or Eviolite
+    // (session-editor-flags.ts)
+    if (!runLeavesClearRecords()) {
+      return;
+    }
     if (this.isVictory && globalScene.gameMode.isClassic) {
       if (!globalScene.gameData.unlocks[Unlockables.ENDLESS_MODE]) {
         globalScene.phaseManager.unshiftNew("UnlockPhase", Unlockables.ENDLESS_MODE);
@@ -346,6 +360,11 @@ export class GameOverPhase extends BattlePhase {
       mysteryEncounterType: globalScene.currentBattle.mysteryEncounter?.encounterType ?? -1,
       mysteryEncounterSaveData: globalScene.mysteryEncounterSaveData,
       playerFaints: globalScene.arena.playerFaints,
+      // Local fork (2026-11-22): the run's info page says "편집됨" for a run the Session Editor saved
+      editedBySessionEditor: globalScene.editedBySessionEditor || undefined,
+      // Local fork (2026-11-27), review fix: the battler index layout its indexes are in, as getSessionSaveData writes
+      // it, so the run history / run info screens' parseSessionData does not remap this entry a second time
+      battlerIndexLayout: BATTLER_INDEX_LAYOUT,
     } as SessionSaveData;
   }
 }
